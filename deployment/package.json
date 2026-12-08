@@ -1,0 +1,16 @@
+{
+  "name": "vellora-preschool-deployment",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Vellora Preschool website and staff portal deployment package",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.6.1",
+    "sharp": "^0.35.5"
+  },
+  "engines": {
+    "node": ">=20.9.0"
+  }
+}

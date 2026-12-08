@@ -1,0 +1,7 @@
+node_modules/
+marketing-data/
+ComfyUI/.venv/
+ComfyUI/models/checkpoints/
+.env
+.env.*
+!.env.example
