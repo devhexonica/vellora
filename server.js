@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 const marketingAgent = require("./marketing-agent");
+const db = require("./db");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
@@ -38,7 +39,59 @@ const contentTypes = new Map([
   [".svg", "image/svg+xml"],
 ]);
 
-const server = http.createServer((request, response) => {
+const server = http.createServer(async (request, response) => {
+  if (request.url === "/api/health/db" && request.method === "GET") {
+    try {
+      const status = await db.ping();
+      response.writeHead(status.connected ? 200 : 503, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify(status));
+    } catch (error) {
+      response.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ connected: false, error: error.message }));
+    }
+    return;
+  }
+
+  if (request.url === "/api/staff" && request.method === "GET") {
+    const pool = db.getPool();
+    if (!pool) {
+      response.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: "Database not configured" }));
+      return;
+    }
+    try {
+      const [rows] = await pool.query(
+        "SELECT u.id, u.email, u.role, u.full_name, u.phone, u.is_active, sp.employee_code, sp.designation FROM users u LEFT JOIN staff_profiles sp ON sp.user_id = u.id ORDER BY u.created_at DESC"
+      );
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ staff: rows }));
+    } catch (error) {
+      response.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: error.message }));
+    }
+    return;
+  }
+
+  if (request.url === "/api/students" && request.method === "GET") {
+    const pool = db.getPool();
+    if (!pool) {
+      response.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: "Database not configured" }));
+      return;
+    }
+    try {
+      const [rows] = await pool.query(
+        "SELECT s.id, s.admission_no, s.first_name, s.last_name, s.date_of_birth, s.status, p.name AS program_name FROM students s LEFT JOIN programs p ON p.id = s.program_id ORDER BY s.created_at DESC"
+      );
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ students: rows }));
+    } catch (error) {
+      response.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: error.message }));
+    }
+    return;
+  }
+
   if (marketingAgent.handle(request, response)) {
     return;
   }
