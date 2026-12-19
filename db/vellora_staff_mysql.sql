@@ -2,11 +2,11 @@
 -- Vellora Preschool - Staff, Admin & Teacher Dashboard Database Schema (MySQL 8+)
 -- ============================================================================
 
-CREATE DATABASE IF NOT EXISTS vellora_staff
+CREATE DATABASE IF NOT EXISTS vellora_db
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;
 
-USE vellora_staff;
+USE vellora_db;
 
 -- ============================================================================
 -- 1. USERS, ROLES & STAFF PROFILES
