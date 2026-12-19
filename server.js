@@ -2,6 +2,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
+const crypto = require("node:crypto");
 const marketingAgent = require("./marketing-agent");
 const db = require("./db");
 
@@ -40,6 +41,45 @@ const contentTypes = new Map([
 ]);
 
 const server = http.createServer(async (request, response) => {
+  if (request.url === "/api/auth/login" && request.method === "POST") {
+    const pool = db.getPool();
+    if (!pool) {
+      response.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: "Database not configured" }));
+      return;
+    }
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      const email = String(body.email || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      if (!email || !password) {
+        response.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ error: "Email and password are required" }));
+        return;
+      }
+      const passwordHash = crypto.createHash("sha256").update(password).digest("hex");
+      const [rows] = await pool.query(
+        "SELECT id, email, role, full_name, phone, is_active FROM users WHERE LOWER(email) = ? AND password_hash = ? AND is_active = TRUE LIMIT 1",
+        [email, passwordHash]
+      );
+      if (!rows.length) {
+        response.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ error: "Invalid email or password" }));
+        return;
+      }
+      const user = rows[0];
+      await pool.query("UPDATE users SET last_login_at = NOW() WHERE id = ?", [user.id]);
+      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ success: true, user }));
+    } catch (error) {
+      response.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(JSON.stringify({ error: error.message }));
+    }
+    return;
+  }
+
   if (request.url === "/api/health/db" && request.method === "GET") {
     try {
       const status = await db.ping();
