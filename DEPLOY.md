@@ -110,7 +110,26 @@ the Admin tab.
 ## Later updates
 
 ```bash
-git pull origin main && npm ci --omit=dev && pm2 restart <name>
+mysqldump vellora_db > ~/vellora_db_$(date +%F_%H%M).sql
+git pull origin main && npm ci --omit=dev
+for f in db/migrations/*.sql; do mysql vellora_db < "$f"; done
+pm2 restart <name>
 ```
+
+Database changes live in `db/migrations/`, numbered in the order to apply
+them. Each one is safe to run again, so running all of them on every update
+is fine. Run them before restarting: new server code may need the new tables.
+
+## Students and teachers' classes
+
+Students are stored in `portal_students` (migration 001). Admins see and change
+all students; a teacher or assistant teacher sees only the students of the
+class in their `assigned_class`, without fee details. To give a teacher a class:
+
+```bash
+mysql vellora_db -e "UPDATE users SET assigned_class = 'Nursery' WHERE email = 'teacher@example.com';"
+```
+
+Class names must match the portal exactly: `Playgroup`, `Nursery`, `Jr.KG`, `Sr.KG`.
 
 Run only one copy of the server: the marketing agent's daily job must not run twice.
