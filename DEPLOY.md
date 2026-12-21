@@ -120,16 +120,40 @@ Database changes live in `db/migrations/`, numbered in the order to apply
 them. Each one is safe to run again, so running all of them on every update
 is fine. Run them before restarting: new server code may need the new tables.
 
-## Students and teachers' classes
+## Staff, teachers and the mobile app
 
-Students are stored in `portal_students` (migration 001). Admins see and change
-all students; a teacher or assistant teacher sees only the students of the
-class in their `assigned_class`, without fee details. To give a teacher a class:
+Only administrators sign in on the website. Teachers and other staff sign in
+to the Vellora mobile app with their mobile number and a password.
+
+Staff are managed in the portal's Staff Management tab and stored in
+`portal_staff` (migration 002). Saving a staff member also creates their app
+login from the record's mobile number:
+
+- a staff member with an Assigned Class gets the teacher role and sees only
+  that class's students, without fee details; one without a class gets the
+  staff role;
+- a new staff member gets a temporary password, shown on their card until the
+  page is reloaded. The server stores only its hash. At first sign-in the app
+  asks them to choose their own password;
+- the card's refresh button issues a new temporary password and signs them out;
+- a staff member without a valid, unique 10-digit mobile number is saved but
+  gets no login, and the portal says why;
+- removing a staff member, or setting their status to Inactive or Resigned,
+  switches off their login.
+
+The office can also set a temporary password from the server:
 
 ```bash
-mysql vellora_db -e "UPDATE users SET assigned_class = 'Nursery' WHERE email = 'teacher@example.com';"
+npm run set-password -- 98765xxxxx
 ```
 
-Class names must match the portal exactly: `Playgroup`, `Nursery`, `Jr.KG`, `Sr.KG`.
+App API (bearer token, 30-day sessions): `POST /api/mobile/login`
+`{mobile, password}`, `GET /api/mobile/me`, `POST /api/mobile/change-password`
+`{currentPassword, newPassword}`, `POST /api/mobile/logout`. Until the
+temporary password is changed, every other API answers 403 with
+`code: "PASSWORD_CHANGE_REQUIRED"`.
+
+Students are stored in `portal_students` (migration 001). Class names must
+match the portal exactly: `Playgroup`, `Nursery`, `Jr.KG`, `Sr.KG`.
 
 Run only one copy of the server: the marketing agent's daily job must not run twice.

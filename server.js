@@ -7,6 +7,8 @@ const db = require("./db");
 const auth = require("./auth");
 const passwords = require("./password");
 const students = require("./students");
+const staff = require("./staff");
+const mobile = require("./mobile");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
@@ -75,9 +77,6 @@ const loginLimiter = auth.createAttemptLimiter({ maxFailures: 10, windowMs: 15 *
 // mobile app.
 const WEB_LOGIN_ROLES = ["superadmin", "admin"];
 
-// Roles allowed to read the staff list.
-const STAFF_READERS = ["superadmin", "admin"];
-
 // Browsers send Origin on cross-site requests; reject those whose origin is
 // not this site. Requests without Origin (same-origin GETs, curl) pass.
 const isSameOrigin = (request) => {
@@ -90,27 +89,112 @@ const isSameOrigin = (request) => {
   }
 };
 
-// Runs a protected read: requires a database, a valid session cookie and an
-// allowed role before running the query.
-const handleProtectedRead = async (request, response, allowedRoles, query, key) => {
+const VALIDATION_ERRORS = [students.ValidationError, staff.ValidationError];
+
+// Runs an API handler: requires a database; for roles, a valid session
+// (cookie or bearer) with one of them; for a body, reads it as JSON. Browser
+// writes must come from this site; bearer-token requests (the mobile app)
+// carry no ambient credentials and skip that check. handler(context) returns
+// the JSON to send; ValidationError and MobileError become 4xx responses.
+const handleApi = async (request, response, options, handler) => {
+  const { roles, body = false, bodyLimit = 16_384, allowPasswordChangePending = false, failure } = options;
   const pool = db.getPool();
   if (!pool) {
     sendJson(response, 503, { error: "Database not configured" });
     return;
   }
+  if (request.method !== "GET" && !auth.usesBearer(request) && !isSameOrigin(request)) {
+    sendJson(response, 403, { error: "Cross-origin request rejected" });
+    return;
+  }
   try {
-    const access = await auth.authorize(pool, request, allowedRoles);
-    if (!access.user) {
-      sendJson(response, access.status, { error: access.error });
+    let user = null;
+    if (roles) {
+      const access = await auth.authorize(pool, request, roles, { allowPasswordChangePending });
+      if (!access.user) {
+        sendJson(response, access.status, { error: access.error, ...(access.code ? { code: access.code } : {}) });
+        return;
+      }
+      user = access.user;
+    }
+    let payload;
+    if (body) {
+      try {
+        payload = await readJsonBody(request, bodyLimit);
+      } catch (error) {
+        sendJson(response, error instanceof RangeError ? 413 : 400, {
+          error: error instanceof RangeError ? error.message : "Request body must be valid JSON",
+        });
+        return;
+      }
+    }
+    sendJson(response, 200, await handler({ pool, user, payload }));
+  } catch (error) {
+    if (VALIDATION_ERRORS.some((type) => error instanceof type)) {
+      sendJson(response, 400, { error: error.message });
       return;
     }
-    const [rows] = await pool.query(query);
-    sendJson(response, 200, { [key]: rows });
-  } catch (error) {
-    console.error(`GET /api/${key} failed:`, error.message);
-    sendJson(response, 500, { error: "Request could not be completed" });
+    if (error instanceof mobile.MobileError) {
+      sendJson(response, error.status, { error: error.message });
+      return;
+    }
+    console.error(`${request.method} ${request.url} failed:`, error.message);
+    sendJson(response, 500, { error: failure || "Request could not be completed" });
   }
 };
+
+// Like loginLimiter.retryAfterSeconds, but answers 429 itself.
+const refuseIfLimited = (request, response) => {
+  const retryAfter = loginLimiter.retryAfterSeconds(auth.clientAddress(request, trustProxy));
+  if (!retryAfter) return false;
+  sendJson(response, 429, { error: "Too many failed attempts. Try again later." }, { "Retry-After": String(retryAfter) });
+  return true;
+};
+
+// Records a failed password check for the client before rethrowing it.
+const countingFailures = (request, run) => async (context) => {
+  const key = auth.clientAddress(request, trustProxy);
+  try {
+    const result = await run(context);
+    loginLimiter.reset(key);
+    return result;
+  } catch (error) {
+    if (error instanceof mobile.MobileError && error.status === 401) loginLimiter.recordFailure(key);
+    throw error;
+  }
+};
+
+const routes = new Map([
+  ["GET /api/staff", (request, response) => handleApi(request, response, { roles: staff.ADMIN_ROLES },
+    async ({ pool, user }) => ({ staff: await staff.listStaff(pool, user) }))],
+  ["POST /api/staff/batch", (request, response) => handleApi(request, response,
+    { roles: staff.ADMIN_ROLES, body: true, bodyLimit: 8 * 1024 * 1024, failure: "Staff could not be saved" },
+    ({ pool, user, payload }) => staff.applyBatch(pool, user, payload))],
+  ["GET /api/students", (request, response) => handleApi(request, response, { roles: students.READ_ROLES },
+    async ({ pool, user }) => ({ students: await students.listStudents(pool, user) }))],
+  ["POST /api/students/batch", (request, response) => handleApi(request, response,
+    { roles: students.ADMIN_ROLES, body: true, bodyLimit: 8 * 1024 * 1024, failure: "Students could not be saved" },
+    ({ pool, user, payload }) => students.applyBatch(pool, user, payload))],
+
+  ["POST /api/mobile/login", (request, response) => {
+    if (refuseIfLimited(request, response)) return;
+    return handleApi(request, response, { body: true, failure: "Login could not be completed" },
+      countingFailures(request, ({ pool, payload }) => mobile.login(pool, payload)));
+  }],
+  ["GET /api/mobile/me", (request, response) => handleApi(request, response,
+    { roles: mobile.MOBILE_ROLES, allowPasswordChangePending: true },
+    async ({ user }) => ({ user: mobile.publicUser(user) }))],
+  ["POST /api/mobile/change-password", (request, response) => {
+    if (refuseIfLimited(request, response)) return;
+    return handleApi(request, response, { roles: mobile.MOBILE_ROLES, allowPasswordChangePending: true, body: true },
+      countingFailures(request, ({ pool, user, payload }) => mobile.changePassword(pool, request, user, payload)));
+  }],
+  ["POST /api/mobile/logout", (request, response) => handleApi(request, response, {},
+    async ({ pool }) => {
+      if (auth.usesBearer(request)) await auth.destroySession(pool, request);
+      return { success: true };
+    })],
+]);
 
 const server = http.createServer(async (request, response) => {
   const apiPath = String(request.url || "").split("?")[0];
@@ -203,71 +287,9 @@ const server = http.createServer(async (request, response) => {
     return;
   }
 
-  if (apiPath === "/api/staff" && request.method === "GET") {
-    await handleProtectedRead(
-      request,
-      response,
-      STAFF_READERS,
-      "SELECT u.id, u.email, u.role, u.full_name, u.phone, u.is_active, sp.employee_code, sp.designation FROM users u LEFT JOIN staff_profiles sp ON sp.user_id = u.id ORDER BY u.created_at DESC",
-      "staff"
-    );
-    return;
-  }
-
-  if (apiPath === "/api/students" && request.method === "GET") {
-    const pool = db.getPool();
-    if (!pool) {
-      sendJson(response, 503, { error: "Database not configured" });
-      return;
-    }
-    try {
-      const access = await auth.authorize(pool, request, students.READ_ROLES);
-      if (!access.user) {
-        sendJson(response, access.status, { error: access.error });
-        return;
-      }
-      sendJson(response, 200, { students: await students.listStudents(pool, access.user) });
-    } catch (error) {
-      console.error("GET /api/students failed:", error.message);
-      sendJson(response, 500, { error: "Request could not be completed" });
-    }
-    return;
-  }
-
-  if (apiPath === "/api/students/batch" && request.method === "POST") {
-    const pool = db.getPool();
-    if (!pool) {
-      sendJson(response, 503, { error: "Database not configured" });
-      return;
-    }
-    if (!isSameOrigin(request)) {
-      sendJson(response, 403, { error: "Cross-origin request rejected" });
-      return;
-    }
-    try {
-      const access = await auth.authorize(pool, request, students.ADMIN_ROLES);
-      if (!access.user) {
-        sendJson(response, access.status, { error: access.error });
-        return;
-      }
-      let payload;
-      try {
-        payload = await readJsonBody(request, 8 * 1024 * 1024);
-      } catch (error) {
-        sendJson(response, error instanceof RangeError ? 413 : 400, {
-          error: error instanceof RangeError ? error.message : "Request body must be valid JSON",
-        });
-        return;
-      }
-      sendJson(response, 200, await students.applyBatch(pool, access.user, payload));
-    } catch (error) {
-      if (error instanceof students.ValidationError) {
-        sendJson(response, 400, { error: error.message });
-        return;
-      }
-      console.error("POST /api/students/batch failed:", error.message);
-      sendJson(response, 500, { error: "Students could not be saved" });
-    }
+  const route = routes.get(`${request.method} ${apiPath}`);
+  if (route) {
+    await route(request, response);
     return;
   }
 

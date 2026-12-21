@@ -54,6 +54,10 @@ Passwords must be at least 12 characters. Setting a password signs that user
 out everywhere. After 10 failed logins from one address, logins from it are
 refused for 15 minutes.
 
+Teachers and other staff do not sign in on the website. Their logins for the
+Vellora mobile app (mobile number + password) are created from the Staff
+Management tab; see DEPLOY.md, "Staff, teachers and the mobile app".
+
 The original marketing studio creates local drafts. The separate Marketing Agent
 can publish scheduled Instagram posts after its server and Meta account are
 configured. Google Business Profile publishing and review replies are not yet

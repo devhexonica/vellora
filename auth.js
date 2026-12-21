@@ -35,17 +35,33 @@ function buildCookie(value, maxAge, secure) {
 const sessionCookie = (token, { secure = false } = {}) => buildCookie(token, SESSION_TTL_SECONDS, secure);
 const clearedSessionCookie = ({ secure = false } = {}) => buildCookie("", 0, secure);
 
-async function createSession(pool, userId) {
+// Mobile-app sessions last longer; the app keeps its token in secure storage.
+const MOBILE_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+async function createSession(pool, userId, ttlSeconds = SESSION_TTL_SECONDS) {
   const token = crypto.randomBytes(32).toString("base64url");
   await pool.query("DELETE FROM sessions WHERE expires_at <= NOW()");
   await pool.query(
     "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? SECOND))",
-    [userId, hashToken(token), SESSION_TTL_SECONDS]
+    [userId, hashToken(token), ttlSeconds]
   );
   return token;
 }
 
+// The token from "Authorization: Bearer <token>" (mobile app), or null.
+function readBearerToken(request) {
+  const match = /^Bearer\s+([A-Za-z0-9_-]{20,200})\s*$/i.exec(String(request.headers.authorization || ""));
+  return match ? match[1] : null;
+}
+
+// True when the request authenticates with a bearer token. Such requests
+// carry no ambient browser credentials, so they need no same-origin check.
+const usesBearer = (request) => Boolean(request.headers.authorization);
+
+// A request that sends an Authorization header is judged by it alone, never
+// falling back to a cookie.
 function readSessionToken(request) {
+  if (usesBearer(request)) return readBearerToken(request);
   return parseCookies(request.headers.cookie)[SESSION_COOKIE] || null;
 }
 
@@ -53,10 +69,17 @@ async function getSessionUser(pool, request) {
   const token = readSessionToken(request);
   if (!token) return null;
   const [rows] = await pool.query(
-    "SELECT u.id, u.email, u.role, u.full_name, u.assigned_class FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() AND u.is_active = TRUE LIMIT 1",
+    "SELECT u.id, u.email, u.mobile, u.role, u.full_name, u.assigned_class, u.must_change_password FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() AND u.is_active = TRUE LIMIT 1",
     [hashToken(token)]
   );
-  return rows[0] || null;
+  if (!rows[0]) return null;
+  return { ...rows[0], must_change_password: Boolean(rows[0].must_change_password) };
+}
+
+// Deletes every session of a user except the one this request uses.
+async function destroyOtherSessions(pool, request, userId) {
+  const token = readSessionToken(request);
+  await pool.query("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", [userId, token ? hashToken(token) : ""]);
 }
 
 async function destroySession(pool, request) {
@@ -67,10 +90,15 @@ async function destroySession(pool, request) {
 
 // Returns { user } when the request carries a valid session for one of the
 // allowed roles, otherwise { status, error } describing why it was refused.
-async function authorize(pool, request, allowedRoles) {
+// An account still on the temporary password the school issued may only
+// change it (see allowPasswordChangePending).
+async function authorize(pool, request, allowedRoles, { allowPasswordChangePending = false } = {}) {
   const user = await getSessionUser(pool, request);
   if (!user) return { status: 401, error: "Authentication required" };
   if (!allowedRoles.includes(user.role)) return { status: 403, error: "Forbidden" };
+  if (user.must_change_password && !allowPasswordChangePending) {
+    return { status: 403, error: "Set a new password first", code: "PASSWORD_CHANGE_REQUIRED" };
+  }
   return { user };
 }
 
@@ -136,12 +164,16 @@ function createAttemptLimiter({ maxFailures = 10, windowMs = 15 * 60_000, maxKey
 module.exports = {
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
+  MOBILE_SESSION_TTL_SECONDS,
   parseCookies,
   sessionCookie,
   clearedSessionCookie,
   createSession,
+  readBearerToken,
+  usesBearer,
   getSessionUser,
   destroySession,
+  destroyOtherSessions,
   authorize,
   createAttemptLimiter,
   clientAddress,

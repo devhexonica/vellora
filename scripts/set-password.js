@@ -2,6 +2,8 @@
 //
 //   npm run set-password -- <email>              prompts for the password
 //   npm run set-password -- <email> --generate   generates one and prints it
+//   npm run set-password -- <mobile number>      the same for a mobile-app
+//                                                account (temporary password)
 //
 // Changing a password signs the user out of every existing session.
 const crypto = require("node:crypto");
@@ -9,6 +11,8 @@ const path = require("node:path");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 const db = require("../db");
 const passwords = require("../password");
+const { normalizeMobile } = require("../staff");
+const { MIN_MOBILE_PASSWORD_LENGTH } = require("../mobile");
 
 const readAllStdin = () => new Promise((resolve, reject) => {
   let data = "";
@@ -60,30 +64,43 @@ const choosePassword = async (generate) => {
 const main = async () => {
   const args = process.argv.slice(2);
   const generate = args.includes("--generate");
-  const email = args.find((arg) => !arg.startsWith("--"))?.trim().toLowerCase();
-  if (!email) {
-    throw new Error("Usage: npm run set-password -- <email> [--generate]");
+  const login = args.find((arg) => !arg.startsWith("--"))?.trim().toLowerCase();
+  if (!login) {
+    throw new Error("Usage: npm run set-password -- <email or mobile number> [--generate]");
   }
+  // An app account (no @) is looked up by mobile number; it must then choose
+  // its own password at its next sign-in, as with one the admin issues.
+  const byMobile = !login.includes("@");
+  const mobile = byMobile ? normalizeMobile(login) : null;
+  if (byMobile && !mobile) throw new Error(`${login} is neither an email address nor a 10-digit mobile number.`);
 
   const pool = db.getPool();
   if (!pool) throw new Error("Set DB_HOST, DB_USER and DB_NAME in .env first.");
   try {
-    const [rows] = await pool.query("SELECT id, email, role FROM users WHERE LOWER(email) = ? LIMIT 1", [email]);
-    if (!rows.length) throw new Error(`No user with email ${email} exists in ${process.env.DB_NAME}.`);
+    const [rows] = byMobile
+      ? await pool.query("SELECT id, email, mobile, role FROM users WHERE mobile = ? LIMIT 1", [mobile])
+      : await pool.query("SELECT id, email, mobile, role FROM users WHERE LOWER(email) = ? LIMIT 1", [login]);
+    if (!rows.length) throw new Error(`No user with ${byMobile ? "mobile number" : "email"} ${byMobile ? mobile : login} exists in ${process.env.DB_NAME}.`);
     const user = rows[0];
 
     const { password, generated } = await choosePassword(generate);
-    if (password.length < passwords.MIN_PASSWORD_LENGTH) {
-      throw new Error(`Passwords must be at least ${passwords.MIN_PASSWORD_LENGTH} characters.`);
+    const minimum = byMobile ? MIN_MOBILE_PASSWORD_LENGTH : passwords.MIN_PASSWORD_LENGTH;
+    if (password.length < minimum) {
+      throw new Error(`Passwords must be at least ${minimum} characters.`);
     }
     if (password.length > passwords.MAX_PASSWORD_LENGTH) {
       throw new Error(`Passwords must be at most ${passwords.MAX_PASSWORD_LENGTH} characters.`);
     }
 
-    await pool.query("UPDATE users SET password_hash = ? WHERE id = ?", [await passwords.hashPassword(password), user.id]);
+    await pool.query("UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?", [
+      await passwords.hashPassword(password),
+      byMobile,
+      user.id,
+    ]);
     await pool.query("DELETE FROM sessions WHERE user_id = ?", [user.id]);
 
-    console.log(`Password set for ${user.email} (${user.role}). Existing sessions were signed out.`);
+    console.log(`Password set for ${user.email || user.mobile} (${user.role}). Existing sessions were signed out.`);
+    if (byMobile) console.log("They will be asked to choose their own password when they next sign in to the app.");
     if (generated) console.log(`Generated password (shown once, store it safely): ${password}`);
   } finally {
     await pool.end();

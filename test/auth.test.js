@@ -74,7 +74,45 @@ test("authorize returns the user for a valid session with an allowed role", asyn
   const user = { id: "u", role: "admin", email: "a@b.c", full_name: "A" };
   const pool = fakePool([user]);
   const result = await auth.authorize(pool, requestWithCookie("vellora_session=t"), ["superadmin", "admin"]);
-  assert.deepEqual(result, { user });
+  assert.deepEqual(result, { user: { ...user, must_change_password: false } });
+});
+
+const requestWithBearer = (token, cookie) => ({
+  headers: { authorization: `Bearer ${token}`, ...(cookie ? { cookie } : {}) },
+});
+
+test("a bearer token is looked up by its hash and used instead of any cookie", async () => {
+  const token = "a".repeat(43);
+  const pool = fakePool([{ id: "u", role: "teacher" }]);
+  const result = await auth.authorize(pool, requestWithBearer(token, "vellora_session=cookie"), ["teacher"]);
+  assert.equal(result.user.id, "u");
+  assert.deepEqual(pool.calls[0].params, [sha256(token)]);
+  assert.equal(auth.usesBearer(requestWithBearer(token)), true);
+  assert.equal(auth.usesBearer(requestWithCookie("vellora_session=t")), false);
+});
+
+test("a malformed Authorization header never falls back to the cookie", async () => {
+  const pool = fakePool([{ id: "u", role: "admin" }]);
+  const request = { headers: { authorization: "Basic abc", cookie: "vellora_session=t" } };
+  assert.equal((await auth.authorize(pool, request, ["admin"])).status, 401);
+  assert.equal(pool.calls.length, 0);
+});
+
+test("an account on a temporary password may only reach routes that allow it", async () => {
+  const pool = fakePool([{ id: "u", role: "teacher", must_change_password: 1 }]);
+  const request = requestWithBearer("b".repeat(43));
+  const refused = await auth.authorize(pool, request, ["teacher"]);
+  assert.equal(refused.status, 403);
+  assert.equal(refused.code, "PASSWORD_CHANGE_REQUIRED");
+  const allowed = await auth.authorize(pool, request, ["teacher"], { allowPasswordChangePending: true });
+  assert.equal(allowed.user.must_change_password, true);
+});
+
+test("mobile sessions use the longer lifetime", async () => {
+  const pool = fakePool();
+  await auth.createSession(pool, "user-1", auth.MOBILE_SESSION_TTL_SECONDS);
+  const insert = pool.calls.find((call) => call.sql.startsWith("INSERT INTO sessions"));
+  assert.equal(insert.params[2], 30 * 24 * 60 * 60);
 });
 
 test("attempt limiter blocks after max failures until the window ends", () => {
