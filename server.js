@@ -6,6 +6,7 @@ const marketingAgent = require("./marketing-agent");
 const db = require("./db");
 const auth = require("./auth");
 const passwords = require("./password");
+const students = require("./students");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
@@ -70,9 +71,20 @@ const readJsonBody = async (request, limit = 16_384) => {
 const trustProxy = process.env.TRUST_PROXY === "1";
 const loginLimiter = auth.createAttemptLimiter({ maxFailures: 10, windowMs: 15 * 60_000 });
 
-// Roles allowed to read each protected collection.
+// Roles allowed to read the staff list.
 const STAFF_READERS = ["superadmin", "admin"];
-const STUDENT_READERS = ["superadmin", "admin", "teacher", "assistant_teacher"];
+
+// Browsers send Origin on cross-site requests; reject those whose origin is
+// not this site. Requests without Origin (same-origin GETs, curl) pass.
+const isSameOrigin = (request) => {
+  const origin = request.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === request.headers.host;
+  } catch {
+    return false;
+  }
+};
 
 // Runs a protected read: requires a database, a valid session cookie and an
 // allowed role before running the query.
@@ -195,13 +207,59 @@ const server = http.createServer(async (request, response) => {
   }
 
   if (apiPath === "/api/students" && request.method === "GET") {
-    await handleProtectedRead(
-      request,
-      response,
-      STUDENT_READERS,
-      "SELECT s.id, s.admission_no, s.first_name, s.last_name, s.date_of_birth, s.status, p.name AS program_name FROM students s LEFT JOIN programs p ON p.id = s.program_id ORDER BY s.created_at DESC",
-      "students"
-    );
+    const pool = db.getPool();
+    if (!pool) {
+      sendJson(response, 503, { error: "Database not configured" });
+      return;
+    }
+    try {
+      const access = await auth.authorize(pool, request, students.READ_ROLES);
+      if (!access.user) {
+        sendJson(response, access.status, { error: access.error });
+        return;
+      }
+      sendJson(response, 200, { students: await students.listStudents(pool, access.user) });
+    } catch (error) {
+      console.error("GET /api/students failed:", error.message);
+      sendJson(response, 500, { error: "Request could not be completed" });
+    }
+    return;
+  }
+
+  if (apiPath === "/api/students/batch" && request.method === "POST") {
+    const pool = db.getPool();
+    if (!pool) {
+      sendJson(response, 503, { error: "Database not configured" });
+      return;
+    }
+    if (!isSameOrigin(request)) {
+      sendJson(response, 403, { error: "Cross-origin request rejected" });
+      return;
+    }
+    try {
+      const access = await auth.authorize(pool, request, students.ADMIN_ROLES);
+      if (!access.user) {
+        sendJson(response, access.status, { error: access.error });
+        return;
+      }
+      let payload;
+      try {
+        payload = await readJsonBody(request, 8 * 1024 * 1024);
+      } catch (error) {
+        sendJson(response, error instanceof RangeError ? 413 : 400, {
+          error: error instanceof RangeError ? error.message : "Request body must be valid JSON",
+        });
+        return;
+      }
+      sendJson(response, 200, await students.applyBatch(pool, access.user, payload));
+    } catch (error) {
+      if (error instanceof students.ValidationError) {
+        sendJson(response, 400, { error: error.message });
+        return;
+      }
+      console.error("POST /api/students/batch failed:", error.message);
+      sendJson(response, 500, { error: "Students could not be saved" });
+    }
     return;
   }
 

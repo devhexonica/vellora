@@ -53,7 +53,7 @@ async function getSessionUser(pool, request) {
   const token = readSessionToken(request);
   if (!token) return null;
   const [rows] = await pool.query(
-    "SELECT u.id, u.email, u.role, u.full_name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() AND u.is_active = TRUE LIMIT 1",
+    "SELECT u.id, u.email, u.role, u.full_name, u.assigned_class FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() AND u.is_active = TRUE LIMIT 1",
     [hashToken(token)]
   );
   return rows[0] || null;
