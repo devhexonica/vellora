@@ -73,6 +73,7 @@ async function applyBatch(pool, user, payload) {
     text(record?.name, 200),
     text(record?.rollNumber, 40),
     normalizeMobile(record?.parentsMobile),
+    normalizeMobile(record?.parent2Mobile),
     validateStudent(record, index),
   ]);
   for (const id of deletes) {
@@ -82,11 +83,11 @@ async function applyBatch(pool, user, payload) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    for (const [id, className, name, rollNumber, parentMobile, json] of rows) {
+    for (const [id, className, name, rollNumber, parentMobile, parentMobile2, json] of rows) {
       await connection.query(
-        "INSERT INTO portal_students (id, class_name, name, roll_number, parent_mobile, data, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) "
-          + "ON DUPLICATE KEY UPDATE class_name = VALUES(class_name), name = VALUES(name), roll_number = VALUES(roll_number), parent_mobile = VALUES(parent_mobile), data = VALUES(data), updated_by = VALUES(updated_by)",
-        [id, className, name, rollNumber, parentMobile, json, user.id]
+        "INSERT INTO portal_students (id, class_name, name, roll_number, parent_mobile, parent_mobile_2, data, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+          + "ON DUPLICATE KEY UPDATE class_name = VALUES(class_name), name = VALUES(name), roll_number = VALUES(roll_number), parent_mobile = VALUES(parent_mobile), parent_mobile_2 = VALUES(parent_mobile_2), data = VALUES(data), updated_by = VALUES(updated_by)",
+        [id, className, name, rollNumber, parentMobile, parentMobile2, json, user.id]
       );
     }
     if (deletes.length) {
@@ -102,34 +103,44 @@ async function applyBatch(pool, user, payload) {
   }
 }
 
-// Fills parent_mobile for students saved before migration 003. Runs at start.
+// Fills parent_mobile / parent_mobile_2 for students saved before migrations
+// 003 / 004. Runs at start.
 async function backfillParentMobiles(pool) {
-  const [rows] = await pool.query("SELECT id, data FROM portal_students WHERE parent_mobile IS NULL");
+  const [rows] = await pool.query(
+    "SELECT id, data, parent_mobile, parent_mobile_2 FROM portal_students WHERE parent_mobile IS NULL OR parent_mobile_2 IS NULL"
+  );
   let filled = 0;
   for (const row of rows) {
-    const mobile = normalizeMobile(parseData(row.data)?.parentsMobile);
-    if (!mobile) continue;
-    await pool.query("UPDATE portal_students SET parent_mobile = ? WHERE id = ? AND parent_mobile IS NULL", [mobile, row.id]);
+    const data = parseData(row.data);
+    const first = row.parent_mobile ?? normalizeMobile(data?.parentsMobile);
+    const second = row.parent_mobile_2 ?? normalizeMobile(data?.parent2Mobile);
+    if (first === row.parent_mobile && second === row.parent_mobile_2) continue;
+    await pool.query("UPDATE portal_students SET parent_mobile = ?, parent_mobile_2 = ? WHERE id = ?", [first, second, row.id]);
     filled += 1;
   }
   return filled;
 }
 
-// Students whose parent mobile number is the given user's.
+// Students where either parent mobile number is the given user's.
 async function childrenOf(pool, user) {
   if (!user?.mobile) return [];
   const [rows] = await pool.query(
-    "SELECT data FROM portal_students WHERE parent_mobile = ? ORDER BY name",
-    [user.mobile]
+    "SELECT data FROM portal_students WHERE parent_mobile = ? OR parent_mobile_2 = ? ORDER BY name",
+    [user.mobile, user.mobile]
   );
   return rows.map((row) => parseData(row.data));
 }
 
-// One student by id, or null.
+// One student by id, or null. parentMobiles: both parents' numbers, normalized.
 async function getStudent(pool, id) {
   if (typeof id !== "string" || !ID_PATTERN.test(id)) return null;
-  const [rows] = await pool.query("SELECT data, parent_mobile FROM portal_students WHERE id = ? LIMIT 1", [id]);
-  return rows[0] ? { ...parseData(rows[0].data), parentMobileNormalized: rows[0].parent_mobile } : null;
+  const [rows] = await pool.query("SELECT data, parent_mobile, parent_mobile_2 FROM portal_students WHERE id = ? LIMIT 1", [id]);
+  if (!rows[0]) return null;
+  return {
+    ...parseData(rows[0].data),
+    parentMobileNormalized: rows[0].parent_mobile,
+    parentMobiles: [rows[0].parent_mobile, rows[0].parent_mobile_2].filter(Boolean),
+  };
 }
 
 module.exports = {

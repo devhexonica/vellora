@@ -137,6 +137,33 @@ test("fee summary uses the paid amounts the office recorded", () => {
   assert.match(parents.generatePassword(), /^Vel@[a-z2-9]{12}$/);
 });
 
+test("both parents see the child; passwords for parent 1 or parent 2", async () => {
+  const child = { id: "s1", name: "Asha", parentName: "Ravi", parentsMobile: "9811111111", parent2Name: "Meera", parent2Mobile: "+91 98222 22222" };
+  const calls = [];
+  const pool = {
+    query: async (sql, params) => {
+      calls.push({ sql, params });
+      if (sql.startsWith("SELECT data, parent_mobile, parent_mobile_2 FROM portal_students")) {
+        return [[{ data: JSON.stringify(child), parent_mobile: "9811111111", parent_mobile_2: "9822222222" }]];
+      }
+      if (sql.startsWith("SELECT id, role, full_name FROM users")) return [[]];
+      return [{ affectedRows: 1 }];
+    },
+  };
+  for (const mobile of ["9811111111", "9822222222"]) {
+    assert.equal((await parents.ownChild(pool, { role: "parent", mobile }, "s1")).id, "s1");
+  }
+  await assert.rejects(parents.ownChild(pool, { role: "parent", mobile: "9833333333" }, "s1"), parents.NotFoundError);
+
+  const admin = { id: "a", role: "admin" };
+  const second = await parents.issuePassword(pool, admin, { studentId: "s1", parent: 2 });
+  assert.equal(second.mobile, "9822222222");
+  const insert = calls.find((c) => c.sql.startsWith("INSERT INTO users"));
+  assert.equal(insert.params[2], "Meera");
+  assert.equal((await parents.issuePassword(pool, admin, { studentId: "s1" })).mobile, "9811111111");
+  await assert.rejects(parents.issuePassword(pool, admin, { studentId: "s1", parent: 3 }), /1 or 2/);
+});
+
 test("marks: teachers only, own class only, sane numbers", async () => {
   const entry = { studentId: "s1", subject: "Maths", marks: 18, maxMarks: 20 };
   await assert.rejects(marks.save(fakePool(), { id: "p", role: "parent" }, { exam: "Term 1", entries: [entry] }), /Only teachers/);

@@ -1,6 +1,7 @@
-// Parents in the mobile app. A parent signs in with the mobile number on
-// their child's student record (parentsMobile) and sees every child with that
-// number: fees and receipts from the office, homework and the progress card.
+// Parents in the mobile app. A parent signs in with either mobile number on
+// their child's student record (parentsMobile or parent2Mobile) and sees every
+// child with that number: fees and receipts from the office, homework and the
+// progress card.
 // The office issues the parent's first password from the Students roster.
 const crypto = require("node:crypto");
 const passwords = require("./password");
@@ -55,7 +56,7 @@ async function children(pool, user) {
 // The student if it is one of the user's children, else NotFoundError.
 async function ownChild(pool, user, studentId) {
   const student = await students.getStudent(pool, studentId);
-  if (!student || !user?.mobile || student.parentMobileNormalized !== user.mobile) throw new NotFoundError("Child not found");
+  if (!student || !user?.mobile || !student.parentMobiles.includes(user.mobile)) throw new NotFoundError("Child not found");
   return student;
 }
 
@@ -91,14 +92,19 @@ const generatePassword = () => {
   return `Vel@${Array.from(bytes, (byte) => PASSWORD_ALPHABET[byte % PASSWORD_ALPHABET.length]).join("")}`;
 };
 
-// Issues a new temporary app password for the parent of a student, creating
-// the parent's account if needed. Returns { mobile, password, created }.
+// Issues a new temporary app password for a parent of a student (body.parent:
+// 1 = parentsMobile, 2 = parent2Mobile), creating the parent's account if
+// needed. Returns { mobile, password, created }.
 async function issuePassword(pool, user, body) {
   if (!ADMIN_ROLES.includes(user?.role)) throw new ValidationError("Only an administrator can issue parent passwords");
+  const which = body?.parent === undefined ? 1 : Number(body.parent);
+  if (which !== 1 && which !== 2) throw new ValidationError("parent must be 1 or 2");
   const student = await students.getStudent(pool, body?.studentId);
   if (!student) throw new ValidationError("Student not found. Wait a moment for the roster to save, then try again.");
-  const mobile = normalizeMobile(student.parentsMobile);
-  if (!mobile) throw new ValidationError(`${student.name} has no valid 10-digit parent mobile number`);
+  const mobile = normalizeMobile(which === 1 ? student.parentsMobile : student.parent2Mobile);
+  const label = which === 1 ? "parent" : "second parent";
+  if (!mobile) throw new ValidationError(`${student.name} has no valid 10-digit ${label} mobile number`);
+  const parentName = String((which === 1 ? student.parentName : student.parent2Name) || "").trim();
   const password = generatePassword();
   const hash = await passwords.hashPassword(password);
   const [existing] = await pool.query("SELECT id, role, full_name FROM users WHERE mobile = ? LIMIT 1", [mobile]);
@@ -112,7 +118,7 @@ async function issuePassword(pool, user, body) {
   } else {
     await pool.query(
       "INSERT INTO users (id, email, password_hash, must_change_password, full_name, mobile, role, is_active) VALUES (?, NULL, ?, TRUE, ?, ?, 'parent', TRUE)",
-      [crypto.randomUUID(), hash, `Parent of ${String(student.name).slice(0, 130)}`, mobile]
+      [crypto.randomUUID(), hash, (parentName || `Parent of ${student.name}`).slice(0, 140), mobile]
     );
   }
   return { mobile, password, created: !account };

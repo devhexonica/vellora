@@ -231,3 +231,17 @@ cookie): `GET /api/records/:collection`, `POST /api/records/:collection/batch`,
 
 The app itself is in a separate project (`VelloraParents`); its README covers
 building it.
+
+## Both parents, date of birth and gender (migration 004)
+
+Run the migrations as in "Later updates" before restarting. Students now keep
+date of birth, gender and two parents (name, email, mobile). The Excel import
+reads these columns, besides `Students name`, `Class`, `Age`,
+`Parents mobile Number` and `Roll number`:
+
+`Date of Birth`, `Gender`, `Parent 1 Name`, `Parent 1 Email`,
+`Parent 2 Name`, `Parent 2 Email`, `Parent 2 Mobile`
+
+Both mobile numbers can sign in to the app and see the child. The student
+card's "Parent app password" button asks which parent when there are two. The
+import no longer fills in `9800000000` when the mobile number is empty.

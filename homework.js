@@ -29,7 +29,7 @@ async function visibleClasses(pool, user) {
   const classes = new Map();
   if (isTeacher(user) && user.assigned_class) classes.set(user.assigned_class, []);
   if (user?.mobile) {
-    const [rows] = await pool.query("SELECT id, name, class_name FROM portal_students WHERE parent_mobile = ?", [user.mobile]);
+    const [rows] = await pool.query("SELECT id, name, class_name FROM portal_students WHERE parent_mobile = ? OR parent_mobile_2 = ?", [user.mobile, user.mobile]);
     for (const row of rows) {
       if (!row.class_name) continue;
       if (!classes.has(row.class_name)) classes.set(row.class_name, []);

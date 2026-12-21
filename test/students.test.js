@@ -81,9 +81,9 @@ test("applyBatch upserts and deletes in one transaction", async () => {
   const sqls = pool.connection.calls.map((c) => c.sql.split(" ")[0]);
   assert.deepEqual(sqls, ["BEGIN", "INSERT", "INSERT", "DELETE", "COMMIT", "RELEASE"]);
   const insert = pool.connection.calls[1];
-  assert.deepEqual(insert.params.slice(0, 5), ["s1", "Nursery", "Child s1", "R-s1", "9800000000"]);
-  assert.deepEqual(JSON.parse(insert.params[5]), record("s1", "Nursery"));
-  assert.equal(insert.params[6], "u-admin");
+  assert.deepEqual(insert.params.slice(0, 6), ["s1", "Nursery", "Child s1", "R-s1", "9800000000", null]);
+  assert.deepEqual(JSON.parse(insert.params[6]), record("s1", "Nursery"));
+  assert.equal(insert.params[7], "u-admin");
   assert.deepEqual(pool.connection.calls[3].params, [["old_1"]]);
 });
 
