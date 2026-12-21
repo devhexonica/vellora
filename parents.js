@@ -9,6 +9,7 @@ const records = require("./records");
 const marks = require("./marks");
 const students = require("./students");
 const fees = require("./fees");
+const studentAttendance = require("./student-attendance");
 const { normalizeMobile } = require("./staff");
 
 const { ValidationError } = students;
@@ -90,6 +91,7 @@ async function childDetail(pool, user, studentId) {
     fees: feeSummary(student, await fees.dueDates(pool)),
     receipts: receipts.map(receiptView),
     progress: await marks.progressCard(pool, student.id),
+    attendance: await studentAttendance.forChild(pool, student.id),
     payment: upiPayee(),
   };
 }

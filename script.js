@@ -118,7 +118,15 @@ if (enquiryForm instanceof HTMLFormElement) {
     ].join("\n");
     const whatsappUrl = `https://wa.me/919762953034?text=${encodeURIComponent(message)}`;
 
+    // Also save the enquiry for the school office (admissions list). WhatsApp
+    // opens first, while the click still allows a new window.
     window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+    fetch("/api/admissions/enquiry", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({ parentName, childName, phone, program, website: String(formData.get("website") || "") }),
+    }).catch(() => {});
   });
 }
 

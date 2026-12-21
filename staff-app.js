@@ -60,24 +60,89 @@ async function attendance(pool, user, month, now = new Date()) {
   const [todayRecord] = await records.forStaff(pool, "attendance", staff.id, { from: today, to: today });
   const summary = { Present: 0, "Half-Day": 0, Absent: 0, "On-Leave": 0 };
   for (const record of list) if (record.status in summary) summary[record.status] += 1;
-  return { month: chosen, today, todayRecord: todayRecord || null, records: list, summary };
+  return { month: chosen, today, todayRecord: todayRecord || null, records: list, summary, school: schoolLocation() };
 }
 
-// Marks the staff member present today, once.
-async function checkIn(pool, user, now = new Date()) {
+// The school's location for punching in and out (plus code 7JCMFWGJ+FM,
+// Handewadi Rd, Hadapsar), and how close the phone must be. .env can change
+// them: SCHOOL_LAT, SCHOOL_LNG, SCHOOL_RADIUS_M.
+function schoolLocation(env = process.env) {
+  const lat = Number(env.SCHOOL_LAT);
+  const lng = Number(env.SCHOOL_LNG);
+  const radius = Number(env.SCHOOL_RADIUS_M);
+  return {
+    lat: Number.isFinite(lat) && env.SCHOOL_LAT ? lat : 18.4761875,
+    lng: Number.isFinite(lng) && env.SCHOOL_LNG ? lng : 73.9316875,
+    radius: Number.isFinite(radius) && radius > 0 ? radius : 150,
+  };
+}
+
+// Metres between two points (haversine).
+function distanceMeters(a, b) {
+  const rad = (degrees) => (degrees * Math.PI) / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
+    + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
+}
+
+// The phone's position from the app ({ latitude, longitude, accuracy, mocked })
+// if it is at school, else ValidationError. Returns { distance, accuracy }.
+function atSchool(body, env = process.env) {
+  const latitude = Number(body?.latitude);
+  const longitude = Number(body?.longitude);
+  if (body?.latitude === undefined || body?.longitude === undefined || !Number.isFinite(latitude) || !Number.isFinite(longitude)
+    || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    throw new ValidationError("Your location is needed to punch in or out. Please update the Vellora app and allow location.");
+  }
+  if (body?.mocked === true) throw new ValidationError("A fake-location app is on. Turn it off to punch in or out.");
+  const school = schoolLocation(env);
+  const distance = Math.round(distanceMeters(school, { lat: latitude, lng: longitude }));
+  const accuracy = Number.isFinite(Number(body?.accuracy)) ? Math.round(Number(body.accuracy)) : null;
+  if (distance > school.radius) {
+    const weak = accuracy !== null && accuracy > 50 ? ` Your phone's location is only accurate to about ${accuracy} m: wait a few seconds in the open and try again.` : "";
+    throw new ValidationError(`You are about ${distance} m from school. You can punch in or out only at school (within ${school.radius} m).${weak}`);
+  }
+  return { distance, accuracy };
+}
+
+async function todayRecord(pool, staff, today) {
+  const [existing] = await records.forStaff(pool, "attendance", staff.id, { from: today, to: today });
+  return existing || null;
+}
+
+// Punch in: marks the staff member present today with the time, once. The
+// phone must be at school (body: the phone's location).
+async function checkIn(pool, user, body, now = new Date()) {
   const staff = await staffRecordFor(pool, user);
   const today = todayIso(now);
-  const [existing] = await records.forStaff(pool, "attendance", staff.id, { from: today, to: today });
-  if (existing) return { record: existing, alreadyMarked: true };
+  const existing = await todayRecord(pool, staff, today);
+  if (existing?.checkInTime) return { record: existing, alreadyMarked: true };
+  if (existing?.status === "On-Leave") throw new ValidationError("You are marked on leave today. Please contact the school office.");
+  const place = atSchool(body);
   const record = {
-    id: `att_${staff.id}_${today}`,
+    ...(existing || {}),
+    id: existing?.id || `att_${staff.id}_${today}`,
     date: today,
     entityId: staff.id,
     entityType: "Staff",
     status: "Present",
     checkInTime: timeNow(now),
+    checkInDistance: place.distance,
     markedBy: "Self Check-in (app)",
   };
+  await records.upsertRecord(pool, "attendance", record, user.id);
+  return { record, alreadyMarked: false };
+}
+
+// Punch out: records the time the staff member leaves, after punching in.
+async function checkOut(pool, user, body, now = new Date()) {
+  const staff = await staffRecordFor(pool, user);
+  const today = todayIso(now);
+  const existing = await todayRecord(pool, staff, today);
+  if (!existing?.checkInTime) throw new ValidationError("Punch in first. You have not punched in today.");
+  if (existing.checkOutTime) return { record: existing, alreadyMarked: true };
+  const place = atSchool(body);
+  const record = { ...existing, checkOutTime: timeNow(now), checkOutDistance: place.distance };
   await records.upsertRecord(pool, "attendance", record, user.id);
   return { record, alreadyMarked: false };
 }
@@ -206,7 +271,11 @@ module.exports = {
   staffRecordFor,
   profile,
   attendance,
+  schoolLocation,
+  distanceMeters,
+  atSchool,
   checkIn,
+  checkOut,
   leaves,
   requestLeave,
   cancelLeave,

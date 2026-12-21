@@ -129,16 +129,22 @@ async function recipients(pool, { audience, className = null, userId = null }) {
 
 // Pushes a saved notification to its recipients' phones (all but the
 // sender) and forgets phones Firebase reports as gone. { phones, sent }.
-async function push(pool, notification, { sendToTokens = fcm.sendToTokens } = {}) {
+async function push(pool, notification, options) {
   const userIds = (await recipients(pool, notification)).filter((id) => id !== notification.createdBy);
-  if (!userIds.length) return { phones: 0, sent: 0 };
-  const [tokenRows] = await pool.query("SELECT token FROM push_tokens WHERE user_id IN (?)", [userIds]);
-  if (!tokenRows.length) return { phones: 0, sent: 0 };
-  const result = await sendToTokens(tokenRows.map((row) => row.token), {
+  return pushToUsers(pool, userIds, {
     title: notification.title,
     body: notification.body,
     data: { notificationId: notification.id, kind: notification.kind, ...(notification.data || {}) },
-  });
+  }, options);
+}
+
+// Pushes a message ({ title, body, data }) to these users' phones only (no
+// inbox entry). { phones, sent }.
+async function pushToUsers(pool, userIds, message, { sendToTokens = fcm.sendToTokens } = {}) {
+  if (!userIds.length) return { phones: 0, sent: 0 };
+  const [tokenRows] = await pool.query("SELECT token FROM push_tokens WHERE user_id IN (?)", [userIds]);
+  if (!tokenRows.length) return { phones: 0, sent: 0 };
+  const result = await sendToTokens(tokenRows.map((row) => row.token), message);
   if (result.deadTokens.length) await pool.query("DELETE FROM push_tokens WHERE token IN (?)", [result.deadTokens]);
   return { phones: tokenRows.length, sent: result.sent };
 }
@@ -240,6 +246,7 @@ module.exports = {
   markSeen,
   recipients,
   push,
+  pushToUsers,
   deliver,
   send,
   sent,

@@ -19,6 +19,12 @@ const notifications = require("./notifications");
 const reminders = require("./reminders");
 const office = require("./office");
 const fees = require("./fees");
+const studentAttendance = require("./student-attendance");
+const backups = require("./backups");
+const messages = require("./messages");
+const certificates = require("./certificates");
+const admissions = require("./admissions");
+const inventory = require("./inventory");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
@@ -100,7 +106,11 @@ const isSameOrigin = (request) => {
 };
 
 const VALIDATION_ERRORS = [students.ValidationError, staff.ValidationError];
-const NOT_FOUND_ERRORS = [staffApp.NotFoundError, homework.NotFoundError, parents.NotFoundError, office.NotFoundError];
+const NOT_FOUND_ERRORS = [staffApp.NotFoundError, homework.NotFoundError, parents.NotFoundError, office.NotFoundError,
+  messages.NotFoundError, certificates.NotFoundError, admissions.NotFoundError, inventory.NotFoundError];
+
+// The website's admission enquiry form: at most 5 enquiries an hour per address.
+const enquiryLimiter = auth.createAttemptLimiter({ maxFailures: 5, windowMs: 60 * 60_000 });
 
 // A handler's binary answer (PDF, photo) instead of JSON.
 class FileResult {
@@ -109,6 +119,12 @@ class FileResult {
   }
 }
 const pdfResult = (buffer, fileName) => new FileResult(buffer, "application/pdf", { fileName });
+// A large file sent from disk (backups).
+class StreamResult {
+  constructor(filePath, contentType, fileName) {
+    Object.assign(this, { filePath, contentType, fileName });
+  }
+}
 const queryOf = (request) => new URL(request.url, "http://localhost").searchParams;
 const safeFileName = (value) => String(value).replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80);
 
@@ -155,6 +171,18 @@ const handleApi = async (request, response, options, handler) => {
       }
     }
     const result = await handler({ pool, user, payload });
+    if (result instanceof StreamResult) {
+      const stat = await fs.promises.stat(result.filePath);
+      response.writeHead(200, {
+        "Content-Type": result.contentType,
+        "Content-Length": stat.size,
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": `attachment; filename="${result.fileName}"`,
+      });
+      fs.createReadStream(result.filePath).on("error", () => response.destroy()).pipe(response);
+      return;
+    }
     if (result instanceof FileResult) {
       response.writeHead(200, {
         "Content-Type": result.contentType,
@@ -231,6 +259,7 @@ const routes = new Map([
       isOffice: ADMINS.includes(user.role),
       childrenCount: user.must_change_password ? 0 : (await students.childrenOf(pool, user)).length,
       unread: user.must_change_password ? 0 : (await notifications.unreadCount(pool, user)).unread,
+      unreadMessages: user.must_change_password ? 0 : await messages.unreadTotal(pool, user),
     }))],
 
   // Notifications: inbox, sending, and the phone's push token.
@@ -262,6 +291,55 @@ const routes = new Map([
     { roles: ADMINS, body: true, failure: "The due dates could not be saved" },
     ({ pool, user, payload }) => fees.saveDueDates(pool, user, payload))],
 
+  // Parent-teacher messages (one conversation per child).
+  ["GET /api/mobile/messages", (request, response) => handleApi(request, response, { roles: ALL_MOBILE },
+    ({ pool, user }) => messages.threads(pool, user))],
+
+  // Certificates and ID cards (office).
+  ["GET /api/certificates", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => certificates.list(pool, user, queryOf(request).get("student")))],
+  ["POST /api/certificates", (request, response) => handleApi(request, response,
+    { roles: ADMINS, body: true, failure: "The certificate could not be issued" },
+    ({ pool, user, payload }) => certificates.issue(pool, user, payload))],
+  ["GET /api/id-cards/pdf", (request, response) => handleApi(request, response, { roles: ADMINS },
+    async ({ pool, user }) => {
+      const query = queryOf(request);
+      const result = await certificates.idCards(pool, user, { studentId: query.get("student"), className: query.get("class") });
+      return pdfResult(result.buffer, safeFileName(result.fileName));
+    })],
+
+  // Admissions: the website's enquiry form (no sign-in) and the office's list.
+  ["POST /api/admissions/enquiry", (request, response) => {
+    const key = auth.clientAddress(request, trustProxy);
+    const retryAfter = enquiryLimiter.retryAfterSeconds(key);
+    if (retryAfter) {
+      sendJson(response, 429, { error: "Too many enquiries from here. Please call or WhatsApp the school." }, { "Retry-After": String(retryAfter) });
+      return;
+    }
+    return handleApi(request, response, { body: true, bodyLimit: 8 * 1024, failure: "The enquiry could not be sent" },
+      async ({ pool, payload }) => {
+        const result = await admissions.submitPublic(pool, payload);
+        enquiryLimiter.recordFailure(key);
+        return result;
+      });
+  }],
+  ["GET /api/admissions", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => admissions.list(pool, user, queryOf(request).get("status")))],
+  ["POST /api/admissions", (request, response) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => admissions.create(pool, user, payload))],
+
+  // Inventory (office).
+  ["GET /api/inventory", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => inventory.items(pool, user))],
+  ["POST /api/inventory/items", (request, response) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => inventory.saveItem(pool, user, payload))],
+
+  // Backups (website administrators).
+  ["GET /api/backups", (request, response) => handleApi(request, response, { roles: WEB_LOGIN_ROLES },
+    () => backups.list())],
+  ["POST /api/backups", (request, response) => handleApi(request, response, { roles: WEB_LOGIN_ROLES, failure: "The backup failed" },
+    async () => ({ backup: await backups.backupNow(), ...(await backups.list()) }))],
+
   // The office in the app (principal): summary, students and fees, staff
   // attendance, leave, holidays, reports.
   ["GET /api/mobile/office/summary", (request, response) => handleApi(request, response, { roles: ADMINS },
@@ -290,8 +368,10 @@ const routes = new Map([
     ({ pool, user }) => staffApp.profile(pool, user))],
   ["GET /api/mobile/attendance", (request, response) => handleApi(request, response, { roles: STAFF_APP },
     ({ pool, user }) => staffApp.attendance(pool, user, queryOf(request).get("month")))],
-  ["POST /api/mobile/attendance/check-in", (request, response) => handleApi(request, response, { roles: STAFF_APP },
-    ({ pool, user }) => staffApp.checkIn(pool, user))],
+  ["POST /api/mobile/attendance/check-in", (request, response) => handleApi(request, response, { roles: STAFF_APP, body: true },
+    ({ pool, user, payload }) => staffApp.checkIn(pool, user, payload))],
+  ["POST /api/mobile/attendance/check-out", (request, response) => handleApi(request, response, { roles: STAFF_APP, body: true },
+    ({ pool, user, payload }) => staffApp.checkOut(pool, user, payload))],
   ["GET /api/mobile/leaves", (request, response) => handleApi(request, response, { roles: STAFF_APP },
     ({ pool, user }) => staffApp.leaves(pool, user))],
   ["POST /api/mobile/leaves", (request, response) => handleApi(request, response, { roles: STAFF_APP, body: true },
@@ -300,6 +380,18 @@ const routes = new Map([
     ({ pool }) => staffApp.holidays(pool))],
   ["GET /api/mobile/documents", (request, response) => handleApi(request, response, { roles: STAFF_APP },
     ({ pool, user }) => staffApp.documents(pool, user))],
+
+  // Student attendance: the class teacher (or office) marks a class; the
+  // office sees every class and the monthly register.
+  ["GET /api/mobile/student-attendance", (request, response) => handleApi(request, response, { roles: [...TEACHERS, ...ADMINS] },
+    ({ pool, user }) => studentAttendance.forClass(pool, user, { className: queryOf(request).get("class"), date: queryOf(request).get("date") }))],
+  ["POST /api/mobile/student-attendance", (request, response) => handleApi(request, response,
+    { roles: [...TEACHERS, ...ADMINS], body: true, bodyLimit: 128 * 1024, failure: "Attendance could not be saved" },
+    ({ pool, user, payload }) => studentAttendance.save(pool, user, payload))],
+  ["GET /api/student-attendance/overview", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => studentAttendance.overview(pool, user, queryOf(request).get("date")))],
+  ["GET /api/student-attendance/register", (request, response) => handleApi(request, response, { roles: [...TEACHERS, ...ADMINS] },
+    ({ pool, user }) => studentAttendance.register(pool, user, { className: queryOf(request).get("class"), month: queryOf(request).get("month") }))],
 
   // Homework and marks.
   ["GET /api/mobile/homework", (request, response) => handleApi(request, response, { roles: ALL_MOBILE },
@@ -370,6 +462,39 @@ const patternRoutes = [
 
   ["GET", /^\/api\/mobile\/children\/([A-Za-z0-9_.:-]{1,64})$/, (request, response, [, id]) => handleApi(request, response, { roles: ALL_MOBILE },
     ({ pool, user }) => parents.childDetail(pool, user, id))],
+  ["GET", /^\/api\/mobile\/messages\/([A-Za-z0-9_.:-]{1,64})$/, (request, response, [, id]) => handleApi(request, response, { roles: ALL_MOBILE },
+    ({ pool, user }) => messages.conversation(pool, user, id))],
+  ["POST", /^\/api\/mobile\/messages\/([A-Za-z0-9_.:-]{1,64})$/, (request, response, [, id]) => handleApi(request, response,
+    { roles: ALL_MOBILE, body: true, failure: "The message could not be sent" },
+    ({ pool, user, payload }) => messages.send(pool, user, id, payload))],
+  ["GET", /^\/api\/certificates\/(\d{1,10})\/pdf$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    async ({ pool, user }) => {
+      const result = await certificates.pdf(pool, user, id);
+      return pdfResult(result.buffer, safeFileName(result.fileName));
+    })],
+  ["POST", /^\/api\/admissions\/([0-9a-f-]{36})$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => admissions.update(pool, user, id, payload))],
+  ["POST", /^\/api\/admissions\/([0-9a-f-]{36})\/admit$/, (request, response, [, id]) => handleApi(request, response,
+    { roles: ADMINS, body: true, failure: "The child could not be admitted" },
+    ({ pool, user, payload }) => admissions.admit(pool, user, id, payload))],
+  ["GET", /^\/api\/inventory\/items\/([0-9a-f-]{36})$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => inventory.item(pool, user, id))],
+  ["POST", /^\/api\/inventory\/items\/([0-9a-f-]{36})\/move$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => inventory.move(pool, user, id, payload))],
+  ["POST", /^\/api\/inventory\/items\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => inventory.removeItem(pool, user, id))],
+  ["GET", /^\/api\/backups\/(vellora-\d{4}-\d{2}-\d{2}_\d{4}\.tar\.gz)$/, (request, response, [, name]) => handleApi(request, response, { roles: WEB_LOGIN_ROLES },
+    async () => {
+      const file = backups.filePath(name);
+      if (!file) throw new office.NotFoundError("Backup not found");
+      return new StreamResult(file, "application/gzip", name);
+    })],
+
+  ["GET", /^\/api\/mobile\/children\/([A-Za-z0-9_.:-]{1,64})\/attendance$/, (request, response, [, id]) => handleApi(request, response, { roles: ALL_MOBILE },
+    async ({ pool, user }) => {
+      const student = await parents.ownChild(pool, user, id);
+      return studentAttendance.forChild(pool, student.id, queryOf(request).get("month"));
+    })],
   ["GET", /^\/api\/mobile\/children\/([A-Za-z0-9_.:-]{1,64})\/fee-statement\/pdf$/, (request, response, [, id]) => handleApi(request, response, { roles: ALL_MOBILE },
     async ({ pool, user }) => {
       const student = await parents.ownChild(pool, user, id);
@@ -602,4 +727,5 @@ server.listen(port, host, () => {
       .catch((error) => console.error("Linking students to parents' mobile numbers failed:", error.message));
   }
   reminders.start(db.getPool);
+  backups.start(db.getPool);
 });

@@ -50,18 +50,46 @@ test("records batch refuses unknown collections, non-admins and bad ids", async 
   assert.deepEqual(await records.list(fakePool(), teacher, "leaves"), []);
 });
 
-test("check-in marks today (India time) once, with the portal's id format", async () => {
+// The school gate, and a point about 1 km away.
+const AT_SCHOOL = { latitude: 18.47625, longitude: 73.93175, accuracy: 12 };
+const FAR_AWAY = { latitude: 18.4851, longitude: 73.9317, accuracy: 12 };
+
+test("punch in marks today (India time) once, with the portal's id format, at school only", async () => {
   const pool = fakePool();
-  const first = await staffApp.checkIn(pool, teacher, NOON_IST);
+  await assert.rejects(staffApp.checkIn(pool, teacher, {}, NOON_IST), /Your location is needed/);
+  await assert.rejects(staffApp.checkIn(pool, teacher, FAR_AWAY, NOON_IST), /about 9\d\d m from school.*within 150 m/);
+  await assert.rejects(staffApp.checkIn(pool, teacher, { ...AT_SCHOOL, mocked: true }, NOON_IST), /fake-location/);
+  const first = await staffApp.checkIn(pool, teacher, AT_SCHOOL, NOON_IST);
   assert.equal(first.alreadyMarked, false);
   assert.equal(first.record.id, "att_st1_2026-12-21");
   assert.equal(first.record.status, "Present");
+  assert.ok(first.record.checkInDistance < 20);
   const insert = pool.calls.find((c) => c.sql.startsWith("INSERT INTO portal_records"));
   assert.deepEqual(insert.params.slice(0, 5), ["attendance", "att_st1_2026-12-21", "st1", null, "2026-12-21"]);
 
-  const again = await staffApp.checkIn(fakePool({ recordRows: { attendance: [first.record] } }), teacher, NOON_IST);
+  const again = await staffApp.checkIn(fakePool({ recordRows: { attendance: [first.record] } }), teacher, AT_SCHOOL, NOON_IST);
   assert.equal(again.alreadyMarked, true);
   assert.equal(staffApp.todayIso(new Date("2026-12-21T20:00:00Z")), "2026-12-22");
+});
+
+test("punch out needs a punch in first, at school, once", async () => {
+  const EVENING_IST = new Date("2026-12-21T11:45:00Z");
+  await assert.rejects(staffApp.checkOut(fakePool(), teacher, AT_SCHOOL, EVENING_IST), /Punch in first/);
+  const punchedIn = { id: "att_st1_2026-12-21", date: "2026-12-21", entityId: "st1", entityType: "Staff", status: "Present", checkInTime: "09:02 am" };
+  const pool = fakePool({ recordRows: { attendance: [punchedIn] } });
+  await assert.rejects(staffApp.checkOut(pool, teacher, FAR_AWAY, EVENING_IST), /from school/);
+  const out = await staffApp.checkOut(pool, teacher, AT_SCHOOL, EVENING_IST);
+  assert.equal(out.alreadyMarked, false);
+  assert.equal(out.record.checkInTime, "09:02 am");
+  assert.match(out.record.checkOutTime, /05:15/i);
+  const done = await staffApp.checkOut(fakePool({ recordRows: { attendance: [out.record] } }), teacher, AT_SCHOOL, EVENING_IST);
+  assert.equal(done.alreadyMarked, true);
+});
+
+test("the school location comes from .env, with the plus code as default", () => {
+  assert.deepEqual(staffApp.schoolLocation({}), { lat: 18.4761875, lng: 73.9316875, radius: 150 });
+  assert.deepEqual(staffApp.schoolLocation({ SCHOOL_LAT: "18.5", SCHOOL_LNG: "73.9", SCHOOL_RADIUS_M: "200" }), { lat: 18.5, lng: 73.9, radius: 200 });
+  assert.equal(Math.round(staffApp.distanceMeters({ lat: 18.4761875, lng: 73.9316875 }, { lat: 18.4851, lng: 73.9316875 })), 991);
 });
 
 test("staff without a staff record get a clear not-found error", async () => {
