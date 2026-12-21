@@ -65,7 +65,9 @@ const readJsonBody = async (request, limit = 16_384) => {
 };
 
 // Blocks a client IP for 15 minutes after 10 failed logins. Behind a reverse
-// proxy every client shares the proxy's address, so this then limits globally.
+// proxy such as nginx set TRUST_PROXY=1, or every visitor shares the proxy's
+// address and one person's failures lock everyone out.
+const trustProxy = process.env.TRUST_PROXY === "1";
 const loginLimiter = auth.createAttemptLimiter({ maxFailures: 10, windowMs: 15 * 60_000 });
 
 // Roles allowed to read each protected collection.
@@ -112,7 +114,7 @@ const server = http.createServer(async (request, response) => {
       });
       return;
     }
-    const clientKey = request.socket.remoteAddress || "unknown";
+    const clientKey = auth.clientAddress(request, trustProxy);
     const retryAfter = loginLimiter.retryAfterSeconds(clientKey);
     if (retryAfter) {
       sendJson(response, 429, { error: "Too many failed login attempts. Try again later." }, {

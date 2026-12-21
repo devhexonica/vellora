@@ -74,6 +74,23 @@ async function authorize(pool, request, allowedRoles) {
   return { user };
 }
 
+// The client's address. Behind a reverse proxy (trustProxy) it is the last
+// X-Forwarded-For entry, the one the proxy itself appended (earlier entries
+// can be forged by the client), else X-Real-IP. Without a trusted proxy the
+// socket address is used and forwarding headers are ignored.
+function clientAddress(request, trustProxy = false) {
+  if (trustProxy) {
+    const forwarded = String(request.headers["x-forwarded-for"] || "")
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (forwarded.length) return forwarded[forwarded.length - 1];
+    const realIp = String(request.headers["x-real-ip"] || "").trim();
+    if (realIp) return realIp;
+  }
+  return request.socket?.remoteAddress || "unknown";
+}
+
 // Counts failed attempts per key (e.g. client IP) in a fixed window and blocks
 // the key once it reaches maxFailures, until the window ends.
 function createAttemptLimiter({ maxFailures = 10, windowMs = 15 * 60_000, maxKeys = 10_000, now = Date.now } = {}) {
@@ -127,4 +144,5 @@ module.exports = {
   destroySession,
   authorize,
   createAttemptLimiter,
+  clientAddress,
 };

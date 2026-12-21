@@ -105,6 +105,18 @@ test("attempt limiter reset clears failures and the key table stays bounded", ()
   assert.ok(limiter.retryAfterSeconds("d") > 0);
 });
 
+test("clientAddress ignores forwarding headers unless the proxy is trusted", () => {
+  const request = {
+    socket: { remoteAddress: "127.0.0.1" },
+    headers: { "x-forwarded-for": "6.6.6.6, 203.0.113.9", "x-real-ip": "198.51.100.7" },
+  };
+  assert.equal(auth.clientAddress(request), "127.0.0.1");
+  assert.equal(auth.clientAddress(request, true), "203.0.113.9");
+  assert.equal(auth.clientAddress({ ...request, headers: { "x-real-ip": "198.51.100.7" } }, true), "198.51.100.7");
+  assert.equal(auth.clientAddress({ ...request, headers: {} }, true), "127.0.0.1");
+  assert.equal(auth.clientAddress({ headers: {} }), "unknown");
+});
+
 test("destroySession deletes the session by token hash", async () => {
   const pool = fakePool();
   await auth.destroySession(pool, requestWithCookie("vellora_session=t"));
