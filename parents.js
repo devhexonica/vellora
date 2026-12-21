@@ -8,6 +8,7 @@ const passwords = require("./password");
 const records = require("./records");
 const marks = require("./marks");
 const students = require("./students");
+const fees = require("./fees");
 const { normalizeMobile } = require("./staff");
 
 const { ValidationError } = students;
@@ -18,14 +19,16 @@ class NotFoundError extends Error {}
 
 const money = (value) => Math.round(Number(value) || 0);
 
-const feeSummary = (student) => {
+// dueDates: the school's due date per slot (fees.dueDates), used for slots
+// without one of their own.
+const feeSummary = (student, dueDates = {}) => {
   const slots = Object.entries(student.feeSlots || {}).map(([key, slot]) => ({
     key,
     name: slot?.name || key,
     amount: money(slot?.amount),
     paidAmount: money(slot?.paidAmount),
     status: slot?.status || (money(slot?.paidAmount) >= money(slot?.amount) && money(slot?.amount) > 0 ? "Paid" : money(slot?.paidAmount) > 0 ? "Partial" : "Pending"),
-    dueDate: slot?.dueDate || null,
+    dueDate: slot?.dueDate || dueDates[key] || null,
     paidDate: slot?.paidDate || null,
     receiptNumber: slot?.receiptNumber || null,
   }));
@@ -84,7 +87,7 @@ async function childDetail(pool, user, studentId) {
   const receipts = await records.forStudent(pool, "receipts", student.id);
   return {
     child: childView(student),
-    fees: feeSummary(student),
+    fees: feeSummary(student, await fees.dueDates(pool)),
     receipts: receipts.map(receiptView),
     progress: await marks.progressCard(pool, student.id),
     payment: upiPayee(),

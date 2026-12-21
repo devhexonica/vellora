@@ -308,3 +308,23 @@ Without it, notifications only appear in the app's inbox. To turn it on:
 
 Never commit the key file or paste its contents anywhere. Anyone holding it
 can send notifications to the school's app users.
+
+## Notifications on the website and fee reminders (migration 006)
+
+Run the migrations as in "Later updates" before restarting.
+
+- **Notifications tab** in the admin portal: send a notice to everyone, all
+  parents, all staff or one class (the same as the principal does in the
+  app), and see the notices sent in the last 90 days.
+- **Fee due dates**, on the same tab and in the principal's app (Office →
+  Fee due dates): one due date per fee slot for the whole school. Parents
+  see the due dates on their child's fees in the app.
+- **Fee reminders**: each day at 10 AM India time, every parent whose child's
+  next unpaid fee slot is due gets a reminder in the app and on their phone:
+  3 days before the due date, on the due date, and every 7 days after it
+  while it stays unpaid. Tapping it opens the child's fees with the Pay
+  button. A slot without a due date gets no reminders. Set the dates again
+  for each new school year.
+
+New API (admin cookie or principal's app): `GET /api/notifications/sent`,
+`POST /api/notifications`, `GET|POST /api/fees/due-dates`.

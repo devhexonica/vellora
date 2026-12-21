@@ -18,6 +18,7 @@ const pdf = require("./pdf");
 const notifications = require("./notifications");
 const reminders = require("./reminders");
 const office = require("./office");
+const fees = require("./fees");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
@@ -247,6 +248,19 @@ const routes = new Map([
   ["POST /api/mobile/push/unregister", (request, response) => handleApi(request, response,
     { roles: ALL_MOBILE, allowPasswordChangePending: true, body: true },
     ({ pool, user, payload }) => notifications.removeToken(pool, user, payload))],
+
+  // The office on the website (cookie) and in the app (bearer): notices and
+  // fee due dates.
+  ["GET /api/notifications/sent", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => notifications.sent(pool, user))],
+  ["POST /api/notifications", (request, response) => handleApi(request, response,
+    { roles: ADMINS, body: true, failure: "The notification could not be sent" },
+    ({ pool, user, payload }) => notifications.send(pool, user, payload))],
+  ["GET /api/fees/due-dates", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => fees.getDueDates(pool, user))],
+  ["POST /api/fees/due-dates", (request, response) => handleApi(request, response,
+    { roles: ADMINS, body: true, failure: "The due dates could not be saved" },
+    ({ pool, user, payload }) => fees.saveDueDates(pool, user, payload))],
 
   // The office in the app (principal): summary, students and fees, staff
   // attendance, leave, holidays, reports.

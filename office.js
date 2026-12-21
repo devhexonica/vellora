@@ -9,6 +9,7 @@ const students = require("./students");
 const staffApp = require("./staff-app");
 const { normalizeMobile } = require("./staff");
 const { feeSummary } = require("./parents");
+const { SLOT_NAMES, dueDates } = require("./fees");
 
 const { ValidationError } = students;
 const OFFICE_ROLES = ["superadmin", "admin", "principal"];
@@ -20,13 +21,6 @@ const CLASS_FEES = {
   "Sr.KG": { kit: 4200, installment1: 13000, installment2: 13000, installment3: 10500, sportsAnnual: 6000 },
 };
 const CLASSES = Object.keys(CLASS_FEES);
-const SLOT_NAMES = {
-  kit: "1. Kit",
-  installment1: "2. 1st Installment",
-  installment2: "3. 2nd Installment",
-  installment3: "4. 3rd Installment",
-  sportsAnnual: "5. Sports / Annual Day Charges",
-};
 const PAYMENT_MODES = ["UPI", "Cash", "Card", "Net Banking", "Cheque"];
 const ATTENDANCE_STATUSES = ["Present", "Half-Day", "Absent", "On-Leave"];
 const HOLIDAY_TYPES = ["Festival", "National", "Term Break", "School Event"];
@@ -136,7 +130,7 @@ async function studentDetail(pool, user, studentId) {
   if (!student) throw new NotFoundError("Student not found");
   const { parentMobileNormalized, parentMobiles, ...record } = student;
   const receipts = await records.forStudent(pool, "receipts", student.id);
-  return { student: record, fees: feeSummary(student), receipts, paymentModes: PAYMENT_MODES };
+  return { student: record, fees: feeSummary(student, await dueDates(pool)), receipts, paymentModes: PAYMENT_MODES };
 }
 
 // Adds a student (body without id; fee slots from the class's fees) or

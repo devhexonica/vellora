@@ -191,6 +191,25 @@ async function send(pool, user, body, options) {
   return { notification: { id: result.id, audience, className, title, body: message }, phones: result.phones, sent: result.sent, pushEnabled: fcm.isConfigured() };
 }
 
+// Notices sent in the last 90 days (not personal reminders), newest first,
+// for the office's list on the website, with today's reminder counts.
+async function sent(pool, user) {
+  if (!isOffice(user)) throw new ValidationError("Only the principal and the office can see sent notifications");
+  const [rows] = await pool.query(
+    "SELECT n.id, n.audience, n.class_name, n.kind, n.title, n.body, n.data, n.created_by, n.created_at, u.full_name AS sender "
+      + `FROM notifications n LEFT JOIN users u ON u.id = n.created_by WHERE n.audience <> 'user' AND n.created_at >= DATE_SUB(NOW(), INTERVAL ${INBOX_DAYS} DAY) `
+      + "ORDER BY n.created_at DESC LIMIT 100"
+  );
+  const [reminders] = await pool.query(
+    "SELECT kind, COUNT(*) AS count FROM notifications WHERE audience = 'user' AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) GROUP BY kind"
+  );
+  return {
+    notifications: rows.map((row) => view(row, user.id)),
+    remindersLastWeek: Object.fromEntries(reminders.map((row) => [row.kind, Number(row.count) || 0])),
+    pushEnabled: fcm.isConfigured(),
+  };
+}
+
 // Remembers the phone's Firebase token for the signed-in user. A token moves
 // to whoever signed in on that phone last.
 async function registerToken(pool, user, body) {
@@ -223,6 +242,7 @@ module.exports = {
   push,
   deliver,
   send,
+  sent,
   registerToken,
   removeToken,
 };
