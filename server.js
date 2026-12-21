@@ -71,6 +71,10 @@ const readJsonBody = async (request, limit = 16_384) => {
 const trustProxy = process.env.TRUST_PROXY === "1";
 const loginLimiter = auth.createAttemptLimiter({ maxFailures: 10, windowMs: 15 * 60_000 });
 
+// Only administrators sign in on the website; teachers and parents use the
+// mobile app.
+const WEB_LOGIN_ROLES = ["superadmin", "admin"];
+
 // Roles allowed to read the staff list.
 const STAFF_READERS = ["superadmin", "admin"];
 
@@ -158,6 +162,10 @@ const server = http.createServer(async (request, response) => {
           await passwords.hashPassword(password),
           user.id,
         ]);
+      }
+      if (!WEB_LOGIN_ROLES.includes(user.role)) {
+        sendJson(response, 403, { error: "This account signs in on the Vellora mobile app, not the website." });
+        return;
       }
       const token = await auth.createSession(pool, user.id);
       await pool.query("UPDATE users SET last_login_at = NOW() WHERE id = ?", [user.id]);
