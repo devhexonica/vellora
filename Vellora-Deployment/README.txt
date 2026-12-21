@@ -42,6 +42,18 @@ localStorage data model with a server-backed application, enforce authorization
 on every API request, and keep secrets only on the server. HTTPS alone does not
 fix the client-side authentication limitation.
 
+STAFF LOGIN ACCOUNTS (vellora_db)
+---------------------------------
+The Admin tab of the staff portal signs in against the users table in
+vellora_db, and only accounts with the admin or superadmin role are accepted.
+Seeded accounts start with no password and cannot log in. Set one per account
+from the project root, with DB_* values in .env:
+  npm run set-password -- admin@vellorapreschool.in
+  npm run set-password -- admin@vellorapreschool.in --generate
+Passwords must be at least 12 characters. Setting a password signs that user
+out everywhere. After 10 failed logins from one address, logins from it are
+refused for 15 minutes.
+
 The original marketing studio creates local drafts. The separate Marketing Agent
 can publish scheduled Instagram posts after its server and Meta account are
 configured. Google Business Profile publishing and review replies are not yet

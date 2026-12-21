@@ -2,12 +2,15 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
-const crypto = require("node:crypto");
 const marketingAgent = require("./marketing-agent");
 const db = require("./db");
+const auth = require("./auth");
+const passwords = require("./password");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
+// Session cookies carry the Secure flag in production (served over HTTPS).
+const secureCookies = process.env.NODE_ENV === "production";
 const root = path.resolve(__dirname);
 const staffRoot = path.resolve(root, "Vellora-Deployment", "staff");
 const publicFiles = new Set([
@@ -40,95 +43,168 @@ const contentTypes = new Map([
   [".svg", "image/svg+xml"],
 ]);
 
+const sendJson = (response, status, value, headers = {}) => {
+  response.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    ...headers,
+  });
+  response.end(JSON.stringify(value));
+};
+
+const readJsonBody = async (request, limit = 16_384) => {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) throw new RangeError("Request body is too large");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+};
+
+// Blocks a client IP for 15 minutes after 10 failed logins. Behind a reverse
+// proxy every client shares the proxy's address, so this then limits globally.
+const loginLimiter = auth.createAttemptLimiter({ maxFailures: 10, windowMs: 15 * 60_000 });
+
+// Roles allowed to read each protected collection.
+const STAFF_READERS = ["superadmin", "admin"];
+const STUDENT_READERS = ["superadmin", "admin", "teacher", "assistant_teacher"];
+
+// Runs a protected read: requires a database, a valid session cookie and an
+// allowed role before running the query.
+const handleProtectedRead = async (request, response, allowedRoles, query, key) => {
+  const pool = db.getPool();
+  if (!pool) {
+    sendJson(response, 503, { error: "Database not configured" });
+    return;
+  }
+  try {
+    const access = await auth.authorize(pool, request, allowedRoles);
+    if (!access.user) {
+      sendJson(response, access.status, { error: access.error });
+      return;
+    }
+    const [rows] = await pool.query(query);
+    sendJson(response, 200, { [key]: rows });
+  } catch (error) {
+    console.error(`GET /api/${key} failed:`, error.message);
+    sendJson(response, 500, { error: "Request could not be completed" });
+  }
+};
+
 const server = http.createServer(async (request, response) => {
-  if (request.url === "/api/auth/login" && request.method === "POST") {
+  const apiPath = String(request.url || "").split("?")[0];
+
+  if (apiPath === "/api/auth/login" && request.method === "POST") {
     const pool = db.getPool();
     if (!pool) {
-      response.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ error: "Database not configured" }));
+      sendJson(response, 503, { error: "Database not configured" });
+      return;
+    }
+    let body;
+    try {
+      body = await readJsonBody(request);
+    } catch (error) {
+      sendJson(response, error instanceof RangeError ? 413 : 400, {
+        error: error instanceof RangeError ? error.message : "Request body must be valid JSON",
+      });
+      return;
+    }
+    const clientKey = request.socket.remoteAddress || "unknown";
+    const retryAfter = loginLimiter.retryAfterSeconds(clientKey);
+    if (retryAfter) {
+      sendJson(response, 429, { error: "Too many failed login attempts. Try again later." }, {
+        "Retry-After": String(retryAfter),
+      });
       return;
     }
     try {
-      const chunks = [];
-      for await (const chunk of request) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-      const email = String(body.email || "").trim().toLowerCase();
-      const password = String(body.password || "");
+      const email = String(body?.email || "").trim().toLowerCase();
+      const password = String(body?.password || "");
       if (!email || !password) {
-        response.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-        response.end(JSON.stringify({ error: "Email and password are required" }));
+        sendJson(response, 400, { error: "Email and password are required" });
         return;
       }
-      const passwordHash = crypto.createHash("sha256").update(password).digest("hex");
       const [rows] = await pool.query(
-        "SELECT id, email, role, full_name, phone, is_active FROM users WHERE LOWER(email) = ? AND password_hash = ? AND is_active = TRUE LIMIT 1",
-        [email, passwordHash]
+        "SELECT id, email, role, full_name, phone, password_hash FROM users WHERE LOWER(email) = ? AND is_active = TRUE LIMIT 1",
+        [email]
       );
-      if (!rows.length) {
-        response.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
-        response.end(JSON.stringify({ error: "Invalid email or password" }));
+      const { password_hash: storedHash, ...user } = rows[0] || {};
+      const valid = await passwords.verifyPassword(password, rows.length ? storedHash : null);
+      if (!rows.length || !valid) {
+        loginLimiter.recordFailure(clientKey);
+        sendJson(response, 401, { error: "Invalid email or password" });
         return;
       }
-      const user = rows[0];
+      loginLimiter.reset(clientKey);
+      if (passwords.needsRehash(storedHash)) {
+        await pool.query("UPDATE users SET password_hash = ? WHERE id = ?", [
+          await passwords.hashPassword(password),
+          user.id,
+        ]);
+      }
+      const token = await auth.createSession(pool, user.id);
       await pool.query("UPDATE users SET last_login_at = NOW() WHERE id = ?", [user.id]);
-      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ success: true, user }));
+      sendJson(response, 200, { success: true, user }, {
+        "Set-Cookie": auth.sessionCookie(token, { secure: secureCookies }),
+      });
     } catch (error) {
-      response.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ error: error.message }));
+      console.error("POST /api/auth/login failed:", error.message);
+      sendJson(response, 500, { error: "Login could not be completed" });
     }
     return;
   }
 
-  if (request.url === "/api/health/db" && request.method === "GET") {
+  if (apiPath === "/api/auth/logout" && request.method === "POST") {
+    const pool = db.getPool();
+    try {
+      if (pool) await auth.destroySession(pool, request);
+    } catch (error) {
+      console.error("POST /api/auth/logout failed:", error.message);
+    }
+    sendJson(response, 200, { success: true }, {
+      "Set-Cookie": auth.clearedSessionCookie({ secure: secureCookies }),
+    });
+    return;
+  }
+
+  if (apiPath === "/api/health/db" && request.method === "GET") {
     try {
       const status = await db.ping();
-      response.writeHead(status.connected ? 200 : 503, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify(status));
+      sendJson(response, status.connected ? 200 : 503, status);
     } catch (error) {
-      response.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ connected: false, error: error.message }));
+      console.error("GET /api/health/db failed:", error.message);
+      sendJson(response, 500, { connected: false, error: "Database check failed" });
     }
     return;
   }
 
-  if (request.url === "/api/staff" && request.method === "GET") {
-    const pool = db.getPool();
-    if (!pool) {
-      response.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ error: "Database not configured" }));
-      return;
-    }
-    try {
-      const [rows] = await pool.query(
-        "SELECT u.id, u.email, u.role, u.full_name, u.phone, u.is_active, sp.employee_code, sp.designation FROM users u LEFT JOIN staff_profiles sp ON sp.user_id = u.id ORDER BY u.created_at DESC"
-      );
-      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ staff: rows }));
-    } catch (error) {
-      response.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ error: error.message }));
-    }
+  if (apiPath === "/api/staff" && request.method === "GET") {
+    await handleProtectedRead(
+      request,
+      response,
+      STAFF_READERS,
+      "SELECT u.id, u.email, u.role, u.full_name, u.phone, u.is_active, sp.employee_code, sp.designation FROM users u LEFT JOIN staff_profiles sp ON sp.user_id = u.id ORDER BY u.created_at DESC",
+      "staff"
+    );
     return;
   }
 
-  if (request.url === "/api/students" && request.method === "GET") {
-    const pool = db.getPool();
-    if (!pool) {
-      response.writeHead(503, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ error: "Database not configured" }));
-      return;
-    }
-    try {
-      const [rows] = await pool.query(
-        "SELECT s.id, s.admission_no, s.first_name, s.last_name, s.date_of_birth, s.status, p.name AS program_name FROM students s LEFT JOIN programs p ON p.id = s.program_id ORDER BY s.created_at DESC"
-      );
-      response.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ students: rows }));
-    } catch (error) {
-      response.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
-      response.end(JSON.stringify({ error: error.message }));
-    }
+  if (apiPath === "/api/students" && request.method === "GET") {
+    await handleProtectedRead(
+      request,
+      response,
+      STUDENT_READERS,
+      "SELECT s.id, s.admission_no, s.first_name, s.last_name, s.date_of_birth, s.status, p.name AS program_name FROM students s LEFT JOIN programs p ON p.id = s.program_id ORDER BY s.created_at DESC",
+      "students"
+    );
+    return;
+  }
+
+  if (apiPath.startsWith("/api/")) {
+    sendJson(response, 404, { error: "Not found" });
     return;
   }
 

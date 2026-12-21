@@ -331,7 +331,8 @@ CREATE INDEX idx_messages_recipient_unread ON messages(recipient_id, is_read);
 
 -- ============================================================================
 -- TEMPORARY / SEED DATA (Superadmin, Admin, Teacher, Assistant Teacher, Staff)
--- Note: Replace password_hash values with real bcrypt/argon2 hashes in production!
+-- password_hash '!' means no password is set: these accounts cannot log in
+-- until one is set with:  npm run set-password -- <email>
 -- ============================================================================
 
 SET @superadmin_id = '11111111-1111-1111-1111-111111111101';
@@ -341,11 +342,11 @@ SET @asst_id       = '11111111-1111-1111-1111-111111111104';
 SET @staff_id      = '11111111-1111-1111-1111-111111111105';
 
 INSERT INTO users (id, email, password_hash, role, full_name, phone, is_active) VALUES
-(@superadmin_id, 'superadmin@vellorapreschool.in', '$2b$10$TEMP_HASH_CHANGE_ME_SUPERADMIN', 'superadmin', 'Vellora Super Admin', '+91-9000000001', TRUE),
-(@admin_id,      'admin@vellorapreschool.in',      '$2b$10$TEMP_HASH_CHANGE_ME_ADMIN',      'admin',      'Center Admin',        '+91-9000000002', TRUE),
-(@teacher_id,    'teacher@vellorapreschool.in',    '$2b$10$TEMP_HASH_CHANGE_ME_TEACHER',    'teacher',    'Lead Teacher',        '+91-9000000003', TRUE),
-(@asst_id,       'assistant@vellorapreschool.in',  '$2b$10$TEMP_HASH_CHANGE_ME_ASST',       'assistant_teacher', 'Assistant Teacher', '+91-9000000004', TRUE),
-(@staff_id,      'staff@vellorapreschool.in',      '$2b$10$TEMP_HASH_CHANGE_ME_STAFF',      'staff',      'Front Desk Staff',    '+91-9000000005', TRUE);
+(@superadmin_id, 'superadmin@vellorapreschool.in', '!', 'superadmin', 'Vellora Super Admin', '+91-9000000001', TRUE),
+(@admin_id,      'admin@vellorapreschool.in',      '!',      'admin',      'Center Admin',        '+91-9000000002', TRUE),
+(@teacher_id,    'teacher@vellorapreschool.in',    '!',    'teacher',    'Lead Teacher',        '+91-9000000003', TRUE),
+(@asst_id,       'assistant@vellorapreschool.in',  '!',       'assistant_teacher', 'Assistant Teacher', '+91-9000000004', TRUE),
+(@staff_id,      'staff@vellorapreschool.in',      '!',      'staff',      'Front Desk Staff',    '+91-9000000005', TRUE);
 
 INSERT INTO staff_profiles (user_id, employee_code, designation, qualification, joining_date, salary_monthly) VALUES
 (@superadmin_id, 'VEL-001', 'Director / Super Admin', 'M.Ed',       '2026-01-01', 0.00),
