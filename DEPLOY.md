@@ -157,3 +157,77 @@ Students are stored in `portal_students` (migration 001). Class names must
 match the portal exactly: `Playgroup`, `Nursery`, `Jr.KG`, `Sr.KG`.
 
 Run only one copy of the server: the marketing agent's daily job must not run twice.
+
+## School records, homework, marks and parents (migration 003)
+
+The first update that includes migration 003 needs three one-time steps
+before the restart, in addition to "Later updates" above (`npm ci` installs
+the new PDF library, pdfkit):
+
+1. **Upload folder for homework photos**, outside the git clone so a pull or
+   re-clone never touches it. Make it writable by the user pm2 runs as
+   (`pm2 info <name>` shows it), then add it to `.env`:
+
+   ```bash
+   sudo mkdir -p /var/lib/vellora/uploads
+   sudo chown <pm2 user>: /var/lib/vellora/uploads
+   echo 'UPLOADS_DIR=/var/lib/vellora/uploads' >> .env
+   ```
+
+   Back this folder up together with the database.
+
+2. **Larger request size in nginx.** Homework posts carry up to 4 photos, and
+   nginx refuses anything over 1 MB by default ("413 Request Entity Too
+   Large"). In the site's `server` block:
+
+   ```nginx
+   client_max_body_size 64m;
+   ```
+
+   Then `sudo nginx -t && sudo systemctl reload nginx`.
+
+3. **Run the migrations**, as in "Later updates".
+
+What changes:
+
+- Attendance, leave, holidays, fee receipts, expenses, rents and other
+  accounts are saved on the server (`portal_records`) instead of in the
+  office browser. The first time the admin opens the portal after the update,
+  records that browser created are uploaded; the built-in demo records are not.
+  Other browsers see changes within a minute or on switching back to the tab.
+- "Reset" in the portal is switched off.
+- Staff check in, see attendance, request and cancel leave, see holidays and
+  download their offer letter and payslips (PDF) in the app. Leave requests
+  appear in the portal for approval.
+- Teachers post homework with photos for their class and enter marks
+  (`Unit Test 1`, `Term 1`, `Unit Test 2`, `Term 2`; English, Maths, EVS, Oral).
+  Photos are re-encoded on the server, which removes location data.
+- **Parents:** a student card's "Parent app password" button creates (or
+  resets) the parent's app login on the student's parent mobile number and
+  shows a temporary password once. Give it to the parent; the app makes them
+  change it. A parent sees every child with that mobile number: fee status
+  (paid from the office's receipts), receipt and fee-statement PDFs, the
+  progress card, and the class homework. A mobile number that already belongs
+  to a staff member cannot be used for a parent login.
+
+Check after the restart:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" https://www.vellorapreschool.com/api/records/attendance   # 401
+curl -s -o /dev/null -w "%{http_code}\n" https://www.vellorapreschool.com/api/mobile/homework      # 401
+```
+
+App API added (all bearer token): `GET /api/mobile/staff/profile`,
+`GET /api/mobile/attendance?month=YYYY-MM`, `POST /api/mobile/attendance/check-in`,
+`GET|POST /api/mobile/leaves`, `POST /api/mobile/leaves/:id/cancel`,
+`GET /api/mobile/holidays`, `GET /api/mobile/documents`,
+`GET /api/mobile/documents/:id/pdf`, `GET|POST /api/mobile/homework`,
+`GET /api/mobile/homework/files/:id`, `POST /api/mobile/homework/:id/delete`,
+`GET|POST /api/mobile/marks`, `GET /api/mobile/children`,
+`GET /api/mobile/children/:id`, `GET /api/mobile/children/:id/fee-statement/pdf`,
+`GET /api/mobile/children/:id/receipts/:receiptId/pdf`. Portal (admin
+cookie): `GET /api/records/:collection`, `POST /api/records/:collection/batch`,
+`POST /api/parents/password`.
+
+The app itself is in a separate project (`VelloraParents`); its README covers
+building it.
