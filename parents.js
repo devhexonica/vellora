@@ -135,4 +135,23 @@ async function issuePassword(pool, user, body) {
   return { mobile, password, created: !account };
 }
 
-module.exports = { NotFoundError, feeSummary, children, ownChild, childDetail, receiptData, issuePassword, generatePassword, upiPayee };
+// Parent app logins by mobile number, for the office's student cards (admin).
+// Never includes passwords: only whether one was issued and whether the parent
+// has since chosen their own.
+async function accounts(pool, user) {
+  if (!ADMIN_ROLES.includes(user?.role)) throw new ValidationError("Only an administrator can see parent logins");
+  const [rows] = await pool.query(
+    "SELECT mobile, is_active, must_change_password, last_login_at FROM users WHERE role = 'parent' AND mobile IS NOT NULL"
+  );
+  const result = {};
+  for (const row of rows) {
+    result[row.mobile] = {
+      active: Boolean(row.is_active),
+      mustChangePassword: Boolean(row.must_change_password),
+      lastLoginAt: row.last_login_at || null,
+    };
+  }
+  return { accounts: result };
+}
+
+module.exports = { accounts, NotFoundError, feeSummary, children, ownChild, childDetail, receiptData, issuePassword, generatePassword, upiPayee };

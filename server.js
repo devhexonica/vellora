@@ -259,6 +259,8 @@ const routes = new Map([
     ({ pool, user }) => parents.children(pool, user))],
 
   // Office: parent passwords; the portal's other record collections.
+  ["GET /api/parents/accounts", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => parents.accounts(pool, user))],
   ["POST /api/parents/password", (request, response) => handleApi(request, response, { roles: ADMINS, body: true },
     ({ pool, user, payload }) => parents.issuePassword(pool, user, payload))],
   ["POST /api/mobile/change-password", (request, response) => {

@@ -164,6 +164,13 @@ test("both parents see the child; passwords for parent 1 or parent 2", async () 
   await assert.rejects(parents.issuePassword(pool, admin, { studentId: "s1", parent: 3 }), /1 or 2/);
 });
 
+test("parent login status for the office: admins only, no passwords", async () => {
+  const pool = { query: async () => [[{ mobile: "9811111111", is_active: 1, must_change_password: 0, last_login_at: "2026-12-21 10:00:00", password_hash: "secret" }]] };
+  await assert.rejects(parents.accounts(pool, { role: "teacher" }), /Only an administrator/);
+  const { accounts } = await parents.accounts(pool, { role: "admin" });
+  assert.deepEqual(accounts, { "9811111111": { active: true, mustChangePassword: false, lastLoginAt: "2026-12-21 10:00:00" } });
+});
+
 test("UPI payee comes from .env and must look like a UPI ID", () => {
   assert.equal(parents.upiPayee({}), null);
   assert.equal(parents.upiPayee({ SCHOOL_UPI_ID: "9876543210" }), null);
