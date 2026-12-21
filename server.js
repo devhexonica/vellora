@@ -9,6 +9,12 @@ const passwords = require("./password");
 const students = require("./students");
 const staff = require("./staff");
 const mobile = require("./mobile");
+const records = require("./records");
+const staffApp = require("./staff-app");
+const homework = require("./homework");
+const marks = require("./marks");
+const parents = require("./parents");
+const pdf = require("./pdf");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
@@ -90,6 +96,22 @@ const isSameOrigin = (request) => {
 };
 
 const VALIDATION_ERRORS = [students.ValidationError, staff.ValidationError];
+const NOT_FOUND_ERRORS = [staffApp.NotFoundError, homework.NotFoundError, parents.NotFoundError];
+
+// A handler's binary answer (PDF, photo) instead of JSON.
+class FileResult {
+  constructor(buffer, contentType, { fileName = null, cache = null } = {}) {
+    Object.assign(this, { buffer, contentType, fileName, cache });
+  }
+}
+const pdfResult = (buffer, fileName) => new FileResult(buffer, "application/pdf", { fileName });
+const queryOf = (request) => new URL(request.url, "http://localhost").searchParams;
+const safeFileName = (value) => String(value).replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80);
+
+const ALL_MOBILE = mobile.MOBILE_ROLES;
+const STAFF_APP = staffApp.STAFF_ROLES;
+const TEACHERS = ["teacher", "assistant_teacher"];
+const ADMINS = students.ADMIN_ROLES;
 
 // Runs an API handler: requires a database; for roles, a valid session
 // (cookie or bearer) with one of them; for a body, reads it as JSON. Browser
@@ -128,10 +150,26 @@ const handleApi = async (request, response, options, handler) => {
         return;
       }
     }
-    sendJson(response, 200, await handler({ pool, user, payload }));
+    const result = await handler({ pool, user, payload });
+    if (result instanceof FileResult) {
+      response.writeHead(200, {
+        "Content-Type": result.contentType,
+        "Content-Length": result.buffer.length,
+        "Cache-Control": result.cache || "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        ...(result.fileName ? { "Content-Disposition": `attachment; filename="${result.fileName}"` } : {}),
+      });
+      response.end(result.buffer);
+      return;
+    }
+    sendJson(response, 200, result);
   } catch (error) {
     if (VALIDATION_ERRORS.some((type) => error instanceof type)) {
       sendJson(response, 400, { error: error.message });
+      return;
+    }
+    if (NOT_FOUND_ERRORS.some((type) => error instanceof type)) {
+      sendJson(response, 404, { error: error.message });
       return;
     }
     if (error instanceof mobile.MobileError) {
@@ -183,7 +221,46 @@ const routes = new Map([
   }],
   ["GET /api/mobile/me", (request, response) => handleApi(request, response,
     { roles: mobile.MOBILE_ROLES, allowPasswordChangePending: true },
-    async ({ user }) => ({ user: mobile.publicUser(user) }))],
+    async ({ pool, user }) => ({
+      user: mobile.publicUser(user),
+      isStaff: STAFF_APP.includes(user.role),
+      childrenCount: user.must_change_password ? 0 : (await students.childrenOf(pool, user)).length,
+    }))],
+
+  // Staff in the app: profile, attendance, leave, holidays, documents.
+  ["GET /api/mobile/staff/profile", (request, response) => handleApi(request, response, { roles: STAFF_APP },
+    ({ pool, user }) => staffApp.profile(pool, user))],
+  ["GET /api/mobile/attendance", (request, response) => handleApi(request, response, { roles: STAFF_APP },
+    ({ pool, user }) => staffApp.attendance(pool, user, queryOf(request).get("month")))],
+  ["POST /api/mobile/attendance/check-in", (request, response) => handleApi(request, response, { roles: STAFF_APP },
+    ({ pool, user }) => staffApp.checkIn(pool, user))],
+  ["GET /api/mobile/leaves", (request, response) => handleApi(request, response, { roles: STAFF_APP },
+    ({ pool, user }) => staffApp.leaves(pool, user))],
+  ["POST /api/mobile/leaves", (request, response) => handleApi(request, response, { roles: STAFF_APP, body: true },
+    ({ pool, user, payload }) => staffApp.requestLeave(pool, user, payload))],
+  ["GET /api/mobile/holidays", (request, response) => handleApi(request, response, { roles: ALL_MOBILE },
+    ({ pool }) => staffApp.holidays(pool))],
+  ["GET /api/mobile/documents", (request, response) => handleApi(request, response, { roles: STAFF_APP },
+    ({ pool, user }) => staffApp.documents(pool, user))],
+
+  // Homework and marks.
+  ["GET /api/mobile/homework", (request, response) => handleApi(request, response, { roles: ALL_MOBILE },
+    ({ pool, user }) => homework.list(pool, user, { className: queryOf(request).get("class") }))],
+  ["POST /api/mobile/homework", (request, response) => handleApi(request, response,
+    { roles: [...TEACHERS, ...ADMINS], body: true, bodyLimit: 60 * 1024 * 1024, failure: "Homework could not be saved" },
+    ({ pool, user, payload }) => homework.create(pool, user, payload, staffApp.todayIso()))],
+  ["GET /api/mobile/marks", (request, response) => handleApi(request, response, { roles: TEACHERS },
+    ({ pool, user }) => marks.forClass(pool, user, queryOf(request).get("exam")))],
+  ["POST /api/mobile/marks", (request, response) => handleApi(request, response, { roles: TEACHERS, body: true, bodyLimit: 512 * 1024 },
+    ({ pool, user, payload }) => marks.save(pool, user, payload))],
+
+  // Parents (and staff who are also parents).
+  ["GET /api/mobile/children", (request, response) => handleApi(request, response, { roles: ALL_MOBILE },
+    ({ pool, user }) => parents.children(pool, user))],
+
+  // Office: parent passwords; the portal's other record collections.
+  ["POST /api/parents/password", (request, response) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => parents.issuePassword(pool, user, payload))],
   ["POST /api/mobile/change-password", (request, response) => {
     if (refuseIfLimited(request, response)) return;
     return handleApi(request, response, { roles: mobile.MOBILE_ROLES, allowPasswordChangePending: true, body: true },
@@ -195,6 +272,56 @@ const routes = new Map([
       return { success: true };
     })],
 ]);
+
+// Routes with a path parameter: [method, pattern, handler(request, response, match)].
+const patternRoutes = [
+  ["GET", /^\/api\/records\/([A-Za-z]+)$/, (request, response, [, collection]) => handleApi(request, response, { roles: ADMINS },
+    async ({ pool, user }) => ({ records: await records.list(pool, user, collection) }))],
+  ["POST", /^\/api\/records\/([A-Za-z]+)\/batch$/, (request, response, [, collection]) => handleApi(request, response,
+    { roles: ADMINS, body: true, bodyLimit: 8 * 1024 * 1024, failure: "Records could not be saved" },
+    ({ pool, user, payload }) => records.applyBatch(pool, user, collection, payload))],
+
+  ["POST", /^\/api\/mobile\/leaves\/([A-Za-z0-9_.:-]{1,80})\/cancel$/, (request, response, [, id]) => handleApi(request, response, { roles: STAFF_APP },
+    ({ pool, user }) => staffApp.cancelLeave(pool, user, id))],
+  ["GET", /^\/api\/mobile\/documents\/([A-Za-z0-9-]{1,40})\/pdf$/, (request, response, [, id]) => handleApi(request, response, { roles: STAFF_APP },
+    async ({ pool, user }) => {
+      const data = await staffApp.documentData(pool, user, id);
+      const buffer = data.kind === "offer-letter" ? await pdf.offerLetter(data.staff) : await pdf.payslip(data.staff, data.payroll, data.payment);
+      return pdfResult(buffer, safeFileName(`vellora-${id}.pdf`));
+    })],
+
+  ["GET", /^\/api\/mobile\/homework\/files\/([0-9a-f-]{36})$/, (request, response, [, id]) => handleApi(request, response, { roles: [...ALL_MOBILE, ...ADMINS] },
+    async ({ pool, user }) => {
+      const file = await homework.readFile(pool, user, id);
+      return new FileResult(file.buffer, file.contentType, { cache: "private, max-age=86400" });
+    })],
+  ["POST", /^\/api\/mobile\/homework\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: [...TEACHERS, ...ADMINS] },
+    ({ pool, user }) => homework.remove(pool, user, id))],
+
+  ["GET", /^\/api\/mobile\/children\/([A-Za-z0-9_.:-]{1,64})$/, (request, response, [, id]) => handleApi(request, response, { roles: ALL_MOBILE },
+    ({ pool, user }) => parents.childDetail(pool, user, id))],
+  ["GET", /^\/api\/mobile\/children\/([A-Za-z0-9_.:-]{1,64})\/fee-statement\/pdf$/, (request, response, [, id]) => handleApi(request, response, { roles: ALL_MOBILE },
+    async ({ pool, user }) => {
+      const student = await parents.ownChild(pool, user, id);
+      return pdfResult(await pdf.feeStatement(student), safeFileName(`vellora-fees-${student.name}.pdf`));
+    })],
+  ["GET", /^\/api\/mobile\/children\/([A-Za-z0-9_.:-]{1,64})\/receipts\/([A-Za-z0-9_.:-]{1,80})\/pdf$/, (request, response, [, id, receiptId]) => handleApi(request, response, { roles: ALL_MOBILE },
+    async ({ pool, user }) => {
+      const { student, receipt } = await parents.receiptData(pool, user, id, receiptId);
+      return pdfResult(await pdf.feeReceipt(student, receipt), safeFileName(`vellora-receipt-${receipt.receiptNumber || receipt.id}.pdf`));
+    })],
+];
+
+const findRoute = (method, apiPath) => {
+  const exact = routes.get(`${method} ${apiPath}`);
+  if (exact) return exact;
+  for (const [routeMethod, pattern, handler] of patternRoutes) {
+    if (routeMethod !== method) continue;
+    const match = pattern.exec(apiPath);
+    if (match) return (request, response) => handler(request, response, match);
+  }
+  return null;
+};
 
 const server = http.createServer(async (request, response) => {
   const apiPath = String(request.url || "").split("?")[0];
@@ -287,7 +414,7 @@ const server = http.createServer(async (request, response) => {
     return;
   }
 
-  const route = routes.get(`${request.method} ${apiPath}`);
+  const route = findRoute(request.method, apiPath);
   if (route) {
     await route(request, response);
     return;
@@ -398,4 +525,10 @@ marketingAgent.startScheduler();
 
 server.listen(port, host, () => {
   console.log(`Vellora Preschool website is running at http://${host}:${port}`);
+  const pool = db.getPool();
+  if (pool) {
+    students.backfillParentMobiles(pool)
+      .then((filled) => { if (filled) console.log(`Linked ${filled} students to their parents' mobile numbers`); })
+      .catch((error) => console.error("Linking students to parents' mobile numbers failed:", error.message));
+  }
 });

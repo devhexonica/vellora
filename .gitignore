@@ -5,3 +5,4 @@ ComfyUI/models/checkpoints/
 .env
 .env.*
 !.env.example
+uploads/

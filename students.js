@@ -2,6 +2,8 @@
 // db/migrations/001_portal_students.sql). Each row holds the portal's student
 // record as JSON.
 
+const { normalizeMobile } = require("./staff");
+
 const ADMIN_ROLES = ["superadmin", "admin"];
 const TEACHER_ROLES = ["teacher", "assistant_teacher"];
 const READ_ROLES = [...ADMIN_ROLES, ...TEACHER_ROLES];
@@ -70,6 +72,7 @@ async function applyBatch(pool, user, payload) {
     text(record?.className, 40),
     text(record?.name, 200),
     text(record?.rollNumber, 40),
+    normalizeMobile(record?.parentsMobile),
     validateStudent(record, index),
   ]);
   for (const id of deletes) {
@@ -79,11 +82,11 @@ async function applyBatch(pool, user, payload) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    for (const [id, className, name, rollNumber, json] of rows) {
+    for (const [id, className, name, rollNumber, parentMobile, json] of rows) {
       await connection.query(
-        "INSERT INTO portal_students (id, class_name, name, roll_number, data, updated_by) VALUES (?, ?, ?, ?, ?, ?) "
-          + "ON DUPLICATE KEY UPDATE class_name = VALUES(class_name), name = VALUES(name), roll_number = VALUES(roll_number), data = VALUES(data), updated_by = VALUES(updated_by)",
-        [id, className, name, rollNumber, json, user.id]
+        "INSERT INTO portal_students (id, class_name, name, roll_number, parent_mobile, data, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?) "
+          + "ON DUPLICATE KEY UPDATE class_name = VALUES(class_name), name = VALUES(name), roll_number = VALUES(roll_number), parent_mobile = VALUES(parent_mobile), data = VALUES(data), updated_by = VALUES(updated_by)",
+        [id, className, name, rollNumber, parentMobile, json, user.id]
       );
     }
     if (deletes.length) {
@@ -99,10 +102,46 @@ async function applyBatch(pool, user, payload) {
   }
 }
 
+// Fills parent_mobile for students saved before migration 003. Runs at start.
+async function backfillParentMobiles(pool) {
+  const [rows] = await pool.query("SELECT id, data FROM portal_students WHERE parent_mobile IS NULL");
+  let filled = 0;
+  for (const row of rows) {
+    const mobile = normalizeMobile(parseData(row.data)?.parentsMobile);
+    if (!mobile) continue;
+    await pool.query("UPDATE portal_students SET parent_mobile = ? WHERE id = ? AND parent_mobile IS NULL", [mobile, row.id]);
+    filled += 1;
+  }
+  return filled;
+}
+
+// Students whose parent mobile number is the given user's.
+async function childrenOf(pool, user) {
+  if (!user?.mobile) return [];
+  const [rows] = await pool.query(
+    "SELECT data FROM portal_students WHERE parent_mobile = ? ORDER BY name",
+    [user.mobile]
+  );
+  return rows.map((row) => parseData(row.data));
+}
+
+// One student by id, or null.
+async function getStudent(pool, id) {
+  if (typeof id !== "string" || !ID_PATTERN.test(id)) return null;
+  const [rows] = await pool.query("SELECT data, parent_mobile FROM portal_students WHERE id = ? LIMIT 1", [id]);
+  return rows[0] ? { ...parseData(rows[0].data), parentMobileNormalized: rows[0].parent_mobile } : null;
+}
+
 module.exports = {
   ADMIN_ROLES,
+  TEACHER_ROLES,
   READ_ROLES,
+  FEE_FIELDS,
   ValidationError,
+  withoutFees,
   listStudents,
   applyBatch,
+  backfillParentMobiles,
+  childrenOf,
+  getStudent,
 };
