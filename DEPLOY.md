@@ -328,3 +328,58 @@ Run the migrations as in "Later updates" before restarting.
 
 New API (admin cookie or principal's app): `GET /api/notifications/sent`,
 `POST /api/notifications`, `GET|POST /api/fees/due-dates`.
+
+## Punch in/out at school, student attendance, messages and more (migration 007)
+
+Run the migrations as in "Later updates" before restarting. Then:
+
+1. **Make the backup folder** (once):
+
+   ```
+   mkdir -p /var/backups/vellora && chmod 700 /var/backups/vellora
+   ```
+
+2. **Check that backups work** with the database user from `.env`. In the
+   admin portal open **Backups** and press **Back up now**. If it fails, the
+   message says why; usually `mysqldump` is missing (`apt install
+   mysql-client`) or the database user lacks SELECT on `vellora_db`.
+
+3. **Install the new app (2.3.0) on staff phones.** Punching in and out now
+   needs the phone's location, so older app versions cannot punch in until
+   they are updated.
+
+Optional `.env` settings (then `pm2 restart <name>`):
+
+```
+# The school's position and how close staff must be to punch in or out.
+# The defaults are the school on Handewadi Rd (plus code 7JCMFWGJ+FM), 150 m.
+SCHOOL_LAT=18.4761875
+SCHOOL_LNG=73.9316875
+SCHOOL_RADIUS_M=150
+# Where the nightly backups are kept (the newest 30).
+BACKUP_DIR=/var/backups/vellora
+```
+
+What is new:
+
+- **Punch in and punch out** in the app, only within 150 m of the school. The
+  phone's location is checked once, at each punch, and a fake-location app is
+  refused. The portal's Staff Attendance shows In → Out.
+- **Student attendance**: class teachers mark Present / Absent / Late / Leave
+  in the app (the last 7 days); parents of a child marked absent today get a
+  notification. The principal sees every class in the app; the portal has a
+  **Student Attendance** tab with a monthly register. Parents see this
+  month's attendance on their child's page.
+- **Messages**: one conversation per child between the parents and the class
+  teacher. The principal can read and reply. New messages pop up on phones.
+- **Certificates & ID cards**: bonafide and school leaving certificates with
+  a numbered register, and ID cards (10 to an A4 page), in the portal and the
+  principal's app.
+- **Admissions**: the website's enquiry form now also saves the enquiry (it
+  still opens WhatsApp) and notifies the principal. Follow up, and **Admit**
+  to create the student with the class's fees.
+- **Inventory**: items, stock in, issue, corrections and history.
+- **Backups**: each night at 2 AM the server saves the database and the
+  uploaded homework photos to `BACKUP_DIR` and keeps the newest 30. The
+  portal's **Backups** tab (admins only) makes one now and downloads them.
+  Download one every week and keep it off the server.

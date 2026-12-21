@@ -276,7 +276,7 @@ async function staffDay(pool, user, date = null, now = new Date()) {
         mobile: member.mobile || "",
         photoUrl: member.photoUrl || null,
         status: member.status || "Active",
-        attendance: record ? { status: record.status, checkInTime: record.checkInTime || null, markedBy: record.markedBy || "" } : null,
+        attendance: record ? { status: record.status, checkInTime: record.checkInTime || null, checkOutTime: record.checkOutTime || null, markedBy: record.markedBy || "" } : null,
         onLeave: leaves.some((leave) => leave.entityId === member.id),
       };
     }),
@@ -306,7 +306,12 @@ async function markAttendance(pool, user, body, now = new Date()) {
     checkInTime: status === "Present" ? existing?.checkInTime || time : undefined,
     markedBy: "Admin Principal",
   };
-  if (record.checkInTime === undefined) delete record.checkInTime;
+  if (record.checkInTime === undefined) {
+    delete record.checkInTime;
+    delete record.checkOutTime;
+    delete record.checkInDistance;
+    delete record.checkOutDistance;
+  }
   await records.upsertRecord(pool, "attendance", record, user.id);
   return { record };
 }
