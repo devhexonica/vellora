@@ -11,7 +11,7 @@ const students = require("./students");
 const { normalizeMobile } = require("./staff");
 
 const { ValidationError } = students;
-const ADMIN_ROLES = ["superadmin", "admin"];
+const ADMIN_ROLES = ["superadmin", "admin", "principal"];
 const PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
 
 class NotFoundError extends Error {}

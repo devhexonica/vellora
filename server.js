@@ -15,6 +15,9 @@ const homework = require("./homework");
 const marks = require("./marks");
 const parents = require("./parents");
 const pdf = require("./pdf");
+const notifications = require("./notifications");
+const reminders = require("./reminders");
+const office = require("./office");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
@@ -96,7 +99,7 @@ const isSameOrigin = (request) => {
 };
 
 const VALIDATION_ERRORS = [students.ValidationError, staff.ValidationError];
-const NOT_FOUND_ERRORS = [staffApp.NotFoundError, homework.NotFoundError, parents.NotFoundError];
+const NOT_FOUND_ERRORS = [staffApp.NotFoundError, homework.NotFoundError, parents.NotFoundError, office.NotFoundError];
 
 // A handler's binary answer (PDF, photo) instead of JSON.
 class FileResult {
@@ -224,8 +227,49 @@ const routes = new Map([
     async ({ pool, user }) => ({
       user: mobile.publicUser(user),
       isStaff: STAFF_APP.includes(user.role),
+      isOffice: ADMINS.includes(user.role),
       childrenCount: user.must_change_password ? 0 : (await students.childrenOf(pool, user)).length,
+      unread: user.must_change_password ? 0 : (await notifications.unreadCount(pool, user)).unread,
     }))],
+
+  // Notifications: inbox, sending, and the phone's push token.
+  ["GET /api/mobile/notifications", (request, response) => handleApi(request, response, { roles: ALL_MOBILE },
+    ({ pool, user }) => notifications.inbox(pool, user))],
+  ["GET /api/mobile/notifications/unread", (request, response) => handleApi(request, response, { roles: ALL_MOBILE },
+    ({ pool, user }) => notifications.unreadCount(pool, user))],
+  ["POST /api/mobile/notifications/seen", (request, response) => handleApi(request, response, { roles: ALL_MOBILE },
+    ({ pool, user }) => notifications.markSeen(pool, user))],
+  ["POST /api/mobile/notifications", (request, response) => handleApi(request, response,
+    { roles: [...TEACHERS, ...ADMINS], body: true, failure: "The notification could not be sent" },
+    ({ pool, user, payload }) => notifications.send(pool, user, payload))],
+  ["POST /api/mobile/push/register", (request, response) => handleApi(request, response, { roles: ALL_MOBILE, body: true },
+    ({ pool, user, payload }) => notifications.registerToken(pool, user, payload))],
+  ["POST /api/mobile/push/unregister", (request, response) => handleApi(request, response,
+    { roles: ALL_MOBILE, allowPasswordChangePending: true, body: true },
+    ({ pool, user, payload }) => notifications.removeToken(pool, user, payload))],
+
+  // The office in the app (principal): summary, students and fees, staff
+  // attendance, leave, holidays, reports.
+  ["GET /api/mobile/office/summary", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => office.summary(pool, user))],
+  ["GET /api/mobile/office/students", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => office.studentList(pool, user, queryOf(request).get("class")))],
+  ["POST /api/mobile/office/students", (request, response) => handleApi(request, response,
+    { roles: ADMINS, body: true, failure: "The student could not be saved" },
+    ({ pool, user, payload }) => office.saveStudent(pool, user, payload))],
+  ["POST /api/mobile/office/payments", (request, response) => handleApi(request, response,
+    { roles: ADMINS, body: true, failure: "The payment could not be recorded" },
+    ({ pool, user, payload }) => office.recordPayment(pool, user, payload))],
+  ["GET /api/mobile/office/staff", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => office.staffDay(pool, user, queryOf(request).get("date")))],
+  ["POST /api/mobile/office/attendance", (request, response) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => office.markAttendance(pool, user, payload))],
+  ["GET /api/mobile/office/leaves", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => office.leaveList(pool, user))],
+  ["POST /api/mobile/office/holidays", (request, response) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => office.addHoliday(pool, user, payload))],
+  ["GET /api/mobile/office/reports", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => office.reports(pool, user, queryOf(request).get("month")))],
 
   // Staff in the app: profile, attendance, leave, holidays, documents.
   ["GET /api/mobile/staff/profile", (request, response) => handleApi(request, response, { roles: STAFF_APP },
@@ -297,6 +341,16 @@ const patternRoutes = [
       const file = await homework.readFile(pool, user, id);
       return new FileResult(file.buffer, file.contentType, { cache: "private, max-age=86400" });
     })],
+  ["POST", /^\/api\/mobile\/homework\/([0-9a-f-]{36})\/status$/, (request, response, [, id]) => handleApi(request, response, { roles: ALL_MOBILE, body: true },
+    ({ pool, user, payload }) => homework.setStatus(pool, user, id, payload))],
+  ["GET", /^\/api\/mobile\/homework\/([0-9a-f-]{36})\/status$/, (request, response, [, id]) => handleApi(request, response, { roles: [...TEACHERS, ...ADMINS] },
+    ({ pool, user }) => homework.classStatus(pool, user, id))],
+  ["GET", /^\/api\/mobile\/office\/students\/([A-Za-z0-9_.:-]{1,64})$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => office.studentDetail(pool, user, id))],
+  ["POST", /^\/api\/mobile\/office\/leaves\/([A-Za-z0-9_.:-]{1,80})$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => office.reviewLeave(pool, user, id, payload))],
+  ["POST", /^\/api\/mobile\/office\/holidays\/([A-Za-z0-9_.:-]{1,80})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => office.deleteHoliday(pool, user, id))],
   ["POST", /^\/api\/mobile\/homework\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: [...TEACHERS, ...ADMINS] },
     ({ pool, user }) => homework.remove(pool, user, id))],
 
@@ -533,4 +587,5 @@ server.listen(port, host, () => {
       .then((filled) => { if (filled) console.log(`Linked ${filled} students to their parents' mobile numbers`); })
       .catch((error) => console.error("Linking students to parents' mobile numbers failed:", error.message));
   }
+  reminders.start(db.getPool);
 });

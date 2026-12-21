@@ -6,7 +6,7 @@ const crypto = require("node:crypto");
 const records = require("./records");
 const { ValidationError } = require("./students");
 
-const STAFF_ROLES = ["teacher", "assistant_teacher", "staff"];
+const STAFF_ROLES = ["principal", "teacher", "assistant_teacher", "staff"];
 const LEAVE_TYPES = ["Casual", "Sick", "Emergency", "Other"];
 const WORKING_DAYS = 26; // As in the staff portal's payroll.
 const TIME_ZONE = "Asia/Kolkata";

@@ -5,7 +5,7 @@ const auth = require("./auth");
 const passwords = require("./password");
 const { normalizeMobile } = require("./staff");
 
-const MOBILE_ROLES = ["teacher", "assistant_teacher", "staff", "parent"];
+const MOBILE_ROLES = ["principal", "teacher", "assistant_teacher", "staff", "parent"];
 const MIN_MOBILE_PASSWORD_LENGTH = 8;
 
 class MobileError extends Error {

@@ -4,7 +4,7 @@
 // mobile app reads and adds a person's own records through the helpers below.
 const { ValidationError } = require("./students");
 
-const ADMIN_ROLES = ["superadmin", "admin"];
+const ADMIN_ROLES = ["superadmin", "admin", "principal"];
 const COLLECTIONS = ["attendance", "leaves", "holidays", "receipts", "expenses", "rents", "otherAccounts"];
 const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,80}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;

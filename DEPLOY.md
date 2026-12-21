@@ -264,3 +264,47 @@ appears in the app. Use a business/merchant UPI ID (bank, PhonePe Business,
 Paytm for Business, Google Pay for Business): UPI apps often block or limit
 pre-filled payments to a personal UPI ID. With `SCHOOL_UPI_ID` empty there are
 no Pay buttons.
+
+## Principal, notifications and homework tracking (migration 005)
+
+Run the migrations as in "Later updates" before restarting.
+
+- **Principal.** A staff member whose designation is Principal (or
+  "Principle") gets the `principal` role. The migration sets it for existing
+  staff; saving the staff list keeps it. The principal signs in on the mobile
+  app (not the website) and gets an Office menu there. It covers students
+  (adding, editing, parent app logins), fees (recording payments, receipts),
+  staff attendance and leave approval, holidays, notices and reports. Changes
+  appear in the portal: records within a minute, students when the page is
+  reloaded.
+- **Notifications.** The principal sends notices to everyone, all parents, all
+  staff or one class. A teacher sends notices to their own class. They appear
+  in everyone's app inbox.
+- **Homework.** Homework now has a due date (default: the next day). At 8 PM
+  India time the server reminds each parent whose child has homework posted
+  today or due tomorrow: "Is Parth's homework done?". Parents answer Done or
+  Not yet, and the teacher sees each child's answer.
+
+Phone push (notifications on the lock screen) uses Firebase Cloud Messaging.
+Without it, notifications only appear in the app's inbox. To turn it on:
+
+1. In the Firebase console (console.firebase.google.com), open the project.
+   Go to Project settings → Service accounts → Generate new private key. This
+   downloads a JSON key file.
+2. Copy the key file to the server, outside the git clone, and make it
+   readable by the site only:
+
+   ```
+   mkdir -p /etc/vellora
+   # upload the file as /etc/vellora/firebase-service-account.json, then:
+   chmod 600 /etc/vellora/firebase-service-account.json
+   ```
+
+3. Add the file's path to `.env`, then run `pm2 restart <name>`:
+
+   ```
+   FIREBASE_SERVICE_ACCOUNT_FILE=/etc/vellora/firebase-service-account.json
+   ```
+
+Never commit the key file or paste its contents anywhere. Anyone holding it
+can send notifications to the school's app users.

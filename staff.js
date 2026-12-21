@@ -5,7 +5,7 @@
 const crypto = require("node:crypto");
 const passwords = require("./password");
 
-const ADMIN_ROLES = ["superadmin", "admin"];
+const ADMIN_ROLES = ["superadmin", "admin", "principal"];
 const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
 const MAX_BATCH = 500;
 const MAX_RECORD_BYTES = 64 * 1024;
@@ -34,7 +34,12 @@ const stripUnstored = (record) => {
   return copy;
 };
 
+// The principal (designation "Principal", also spelled "Principle") gets the
+// office's access in the mobile app.
+const isPrincipalDesignation = (designation) => /princip/i.test(text(designation, 80));
+
 const accountRole = (record, currentRole) => {
+  if (isPrincipalDesignation(record.designation)) return "principal";
   if (!text(record.assignedClass, 40)) return "staff";
   return currentRole === "assistant_teacher" ? "assistant_teacher" : "teacher";
 };
@@ -184,6 +189,8 @@ module.exports = {
   ADMIN_ROLES,
   ValidationError,
   normalizeMobile,
+  accountRole,
+  isPrincipalDesignation,
   listStaff,
   applyBatch,
 };

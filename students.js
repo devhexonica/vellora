@@ -4,7 +4,7 @@
 
 const { normalizeMobile } = require("./staff");
 
-const ADMIN_ROLES = ["superadmin", "admin"];
+const ADMIN_ROLES = ["superadmin", "admin", "principal"];
 const TEACHER_ROLES = ["teacher", "assistant_teacher"];
 const READ_ROLES = [...ADMIN_ROLES, ...TEACHER_ROLES];
 
