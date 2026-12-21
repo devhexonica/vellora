@@ -33,9 +33,10 @@ DROP PROCEDURE vellora_add_column;
 -- Email is only needed for website (administrator) accounts.
 ALTER TABLE users MODIFY COLUMN email VARCHAR(255) NULL;
 
--- Parents get their own role.
+-- Parents get their own role. 'principal' comes from migration 005; it is
+-- listed here too so that running this file again after 005 keeps it.
 ALTER TABLE users MODIFY COLUMN role
-    ENUM('superadmin', 'admin', 'teacher', 'assistant_teacher', 'staff', 'parent') NOT NULL;
+    ENUM('superadmin', 'admin', 'principal', 'teacher', 'assistant_teacher', 'staff', 'parent') NOT NULL;
 
 -- One row per staff member, holding the staff portal's record (name, Emp ID,
 -- designation, salary, dates, ...) as JSON, without any password. user_id is
