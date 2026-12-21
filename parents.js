@@ -69,6 +69,16 @@ const receiptView = (receipt) => ({
   paymentMode: receipt.paymentMode || "",
 });
 
+// The school's UPI details for "Pay" in the app (SCHOOL_UPI_ID / SCHOOL_UPI_NAME
+// in .env), or null when not set or not a valid UPI ID.
+const UPI_ID_PATTERN = /^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9]{1,63}$/;
+function upiPayee(env = process.env) {
+  const upiId = String(env.SCHOOL_UPI_ID || "").trim();
+  if (!UPI_ID_PATTERN.test(upiId)) return null;
+  const payeeName = String(env.SCHOOL_UPI_NAME || "Vellora Preschool").replace(/[^A-Za-z0-9 .&'-]/g, "").trim().slice(0, 50) || "Vellora Preschool";
+  return { upiId, payeeName };
+}
+
 async function childDetail(pool, user, studentId) {
   const student = await ownChild(pool, user, studentId);
   const receipts = await records.forStudent(pool, "receipts", student.id);
@@ -77,6 +87,7 @@ async function childDetail(pool, user, studentId) {
     fees: feeSummary(student),
     receipts: receipts.map(receiptView),
     progress: await marks.progressCard(pool, student.id),
+    payment: upiPayee(),
   };
 }
 
@@ -124,4 +135,4 @@ async function issuePassword(pool, user, body) {
   return { mobile, password, created: !account };
 }
 
-module.exports = { NotFoundError, feeSummary, children, ownChild, childDetail, receiptData, issuePassword, generatePassword };
+module.exports = { NotFoundError, feeSummary, children, ownChild, childDetail, receiptData, issuePassword, generatePassword, upiPayee };

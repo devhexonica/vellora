@@ -245,3 +245,22 @@ reads these columns, besides `Students name`, `Class`, `Age`,
 Both mobile numbers can sign in to the app and see the child. The student
 card's "Parent app password" button asks which parent when there are two. The
 import no longer fills in `9800000000` when the mobile number is empty.
+
+## Fee payment by UPI in the app
+
+Set the school's UPI ID in `.env`, then `pm2 restart <name>`:
+
+```
+SCHOOL_UPI_ID=yourschool@okaxis
+SCHOOL_UPI_NAME=Vellora Preschool
+```
+
+Parents then see "Pay" on each unpaid fee slot and "Pay all due". The app
+opens Google Pay, PhonePe, Paytm or any UPI app with the UPI ID, amount and a
+note ("Vellora <child> <slot>") filled in; the parent confirms with their UPI
+PIN. The app cannot see whether the payment succeeded: check the bank or UPI
+statement and record the payment in the portal as usual, and the receipt then
+appears in the app. Use a business/merchant UPI ID (bank, PhonePe Business,
+Paytm for Business, Google Pay for Business): UPI apps often block or limit
+pre-filled payments to a personal UPI ID. With `SCHOOL_UPI_ID` empty there are
+no Pay buttons.

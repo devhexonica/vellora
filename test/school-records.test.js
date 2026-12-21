@@ -164,6 +164,14 @@ test("both parents see the child; passwords for parent 1 or parent 2", async () 
   await assert.rejects(parents.issuePassword(pool, admin, { studentId: "s1", parent: 3 }), /1 or 2/);
 });
 
+test("UPI payee comes from .env and must look like a UPI ID", () => {
+  assert.equal(parents.upiPayee({}), null);
+  assert.equal(parents.upiPayee({ SCHOOL_UPI_ID: "9876543210" }), null);
+  assert.equal(parents.upiPayee({ SCHOOL_UPI_ID: "bad id@ybl" }), null);
+  assert.deepEqual(parents.upiPayee({ SCHOOL_UPI_ID: " vellora.school@okaxis " }), { upiId: "vellora.school@okaxis", payeeName: "Vellora Preschool" });
+  assert.deepEqual(parents.upiPayee({ SCHOOL_UPI_ID: "9876543210@ybl", SCHOOL_UPI_NAME: "Vellora <School>" }), { upiId: "9876543210@ybl", payeeName: "Vellora School" });
+});
+
 test("marks: teachers only, own class only, sane numbers", async () => {
   const entry = { studentId: "s1", subject: "Maths", marks: 18, maxMarks: 20 };
   await assert.rejects(marks.save(fakePool(), { id: "p", role: "parent" }, { exam: "Term 1", entries: [entry] }), /Only teachers/);
