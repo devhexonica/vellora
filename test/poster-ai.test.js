@@ -73,10 +73,10 @@ function posterPool() {
     rows,
     async query(sql, params = []) {
       if (sql.startsWith("INSERT INTO marketing_ai_posters")) {
-        const [id, date, slot, option, headline, occasion, caption, userId] = params;
+        const [id, date, slot, option, premium, headline, occasion, caption, userId] = params;
         const existing = rows.find((row) => row.poster_date === date && row.slot === slot && row.option_no === option);
-        if (existing) Object.assign(existing, { status: "working", error: null, picked_at: now(), updated_at: new Date() });
-        else rows.push({ id, poster_date: date, slot, option_no: option, status: "working", headline, occasion, caption, requested_by: userId, picked_at: now(), updated_at: new Date() });
+        if (existing) Object.assign(existing, { status: "working", premium, error: null, picked_at: now(), updated_at: new Date() });
+        else rows.push({ id, poster_date: date, slot, option_no: option, premium, status: "working", headline, occasion, caption, requested_by: userId, picked_at: now(), updated_at: new Date() });
         return [{ affectedRows: 1 }];
       }
       if (sql.startsWith("SELECT * FROM marketing_ai_posters WHERE poster_date = ? AND slot = ? AND option_no = ?")) {
@@ -140,6 +140,44 @@ test("Refresh designs the day's next idea, then wraps round to the first", async
   assert.equal(day.slots[0].designs.length, 10);
   const file = await posterAi.image({ query: async () => [[pool.rows[0]]] }, pool.rows[0].id);
   assert.match(file.fileName, /^vellora-poster-2027-01-01-1\.jpg$/);
+});
+
+test("daily posters use the low-cost model; Premium redesigns the idea on show with the best one", async (t) => {
+  const daily = posterAi.buildRequest(posterAi.ideaFor("2027-01-01", "main", 1));
+  assert.equal(daily.model, "claude-haiku-5-5");
+  assert.equal(daily.fallbacks, undefined);
+  assert.equal(daily.betas, undefined);
+  const premium = posterAi.buildRequest(posterAi.ideaFor("2027-01-01", "main", 1), true);
+  assert.equal(premium.model, "claude-opus-5-5");
+  assert.equal(premium.fallbacks, "default");
+  assert.deepEqual(premium.betas, ["server-side-fallback-2026-07-01"]);
+
+  const asked = [];
+  posterAi._setDesign(async (idea, options) => {
+    asked.push([idea.option, Boolean(options?.premium)]);
+    return { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350"><rect width="1080" height="1350" fill="#fde047"/></svg>', usage: {}, model: "test" };
+  });
+  const dir = require("node:fs").mkdtempSync(require("node:path").join(require("node:os").tmpdir(), "vellora-ai-"));
+  process.env.UPLOADS_DIR = dir;
+  t.after(() => {
+    posterAi._setDesign(null);
+    delete process.env.UPLOADS_DIR;
+    require("node:fs").rmSync(dir, { recursive: true, force: true });
+  });
+  const pool = posterPool();
+  const user = { id: "u1", role: "principal" };
+  await posterAi.refresh(pool, user, { date: "2027-01-05" });
+  await settle();
+  await posterAi.refresh(pool, user, { date: "2027-01-05" });
+  await settle();
+  let result = await posterAi.refresh(pool, user, { date: "2027-01-05", premium: true });
+  assert.equal(result.poster.option, 2);
+  assert.equal(result.poster.premium, true);
+  await settle();
+  result = await posterAi.day(pool, "2027-01-05");
+  assert.equal(result.slots[0].current.premium, true);
+  assert.equal(result.slots[0].current.status, "ready");
+  assert.deepEqual(asked, [[1, false], [2, false], [2, true]]);
 });
 
 test("a failed design says why, without the technical details", async (t) => {

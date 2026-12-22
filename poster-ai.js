@@ -5,8 +5,11 @@
 // the school logo on). Refresh designs the day's next idea; every design made
 // for a day stays, so the office can go back to an earlier one.
 //
-// Needs ANTHROPIC_API_KEY in .env. POSTER_AI_MODEL and POSTER_AI_EFFORT are
-// optional. Without a key the tab says the designer is not set up.
+// Needs ANTHROPIC_API_KEY in .env. Daily posters and Refresh use
+// POSTER_AI_MODEL (default Claude Haiku 5.5, about US$0.01 a poster);
+// "Premium design" uses POSTER_AI_PREMIUM_MODEL (default Claude Opus 5.5,
+// about US$0.30). POSTER_AI_EFFORT and POSTER_AI_PREMIUM_EFFORT are optional.
+// Without a key the tab says the designer is not set up.
 require("./poster-fonts");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -39,8 +42,18 @@ const SCHOOL_DEFAULTS = {
 
 class NotFoundError extends Error {}
 
-const model = () => process.env.POSTER_AI_MODEL || "claude-opus-5-5";
-const effort = () => (["low", "medium", "high", "xhigh", "max"].includes(process.env.POSTER_AI_EFFORT) ? process.env.POSTER_AI_EFFORT : "medium");
+// Daily posters and Refresh use the low-cost model; "Premium design" uses
+// the best one for special days.
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const model = (premium = false) => (premium
+  ? process.env.POSTER_AI_PREMIUM_MODEL || "claude-opus-5-5"
+  : process.env.POSTER_AI_MODEL || "claude-haiku-5-5");
+const effort = (premium = false) => {
+  const value = premium ? process.env.POSTER_AI_PREMIUM_EFFORT : process.env.POSTER_AI_EFFORT;
+  return EFFORTS.includes(value) ? value : "medium";
+};
+// Models that can hand a declined request to another model on the server.
+const hasFallback = (name) => /^claude-(opus-5|fable-5|mythos-5|sonnet-5-5)/.test(name);
 // designOverride: tests design posters without calling Claude.
 let designOverride = null;
 const configured = () => Boolean(designOverride || process.env.ANTHROPIC_API_KEY);
@@ -165,21 +178,30 @@ function client() {
 class DesignError extends Error {}
 
 // Asks Claude for the poster; returns { svg, usage, model }.
-async function askClaude(idea) {
-  const stream = client().beta.messages.stream({
-    model: model(),
+function buildRequest(idea, premium = false) {
+  const name = model(premium);
+  const request = {
+    model: name,
     max_tokens: 64000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { effort: effort() },
+    output_config: { effort: effort(premium) },
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: designRequest(idea) }],
-  });
-  const message = await stream.finalMessage();
+  };
+  if (hasFallback(name)) {
+    request.betas = ["server-side-fallback-2026-07-01"];
+    request.fallbacks = "default";
+  }
+  return request;
+}
+
+async function askClaude(idea, { premium = false } = {}) {
+  const request = buildRequest(idea, premium);
+  const name = request.model;
+  const message = await client().beta.messages.stream(request).finalMessage();
   if (message.stop_reason === "refusal") throw new DesignError("Claude declined to design this one. Press Refresh for the next idea.");
   if (message.stop_reason === "max_tokens") throw new DesignError("The design was too large and was cut off. Press Try again.");
   const text = message.content.filter((block) => block.type === "text").map((block) => block.text).join("");
-  return { svg: cleanSvg(text), usage: message.usage, model: message.model || model() };
+  return { svg: cleanSvg(text), usage: message.usage, model: message.model || name };
 }
 
 // The SVG from Claude, made safe to draw: only the <svg> element, no
@@ -254,6 +276,7 @@ function view(row) {
     date: asDate(row.poster_date),
     slot: row.slot,
     option: row.option_no,
+    premium: Boolean(row.premium),
     status,
     headline: row.headline,
     occasion: row.occasion,
@@ -269,29 +292,29 @@ const running = new Set();
 
 // Starts designing an idea in the background and returns its row at once;
 // the page asks again until it is ready.
-async function start(pool, { date, slot, option, userId = null }) {
+async function start(pool, { date, slot, option, premium = false, userId = null }) {
   const idea = ideaFor(date, slot, option);
   if (!idea) throw new ValidationError("The poster planner has no idea for that day");
   const key = `${date}|${slot}|${option}`;
   if (running.has(key)) throw new ValidationError("That poster is already being designed");
   const id = crypto.randomUUID();
   await pool.query(
-    `INSERT INTO marketing_ai_posters (id, poster_date, slot, option_no, status, headline, occasion, caption, requested_by, picked_at)
-     VALUES (?, ?, ?, ?, 'working', ?, ?, ?, ?, NOW(3))
-     ON DUPLICATE KEY UPDATE status = 'working', error = NULL, headline = VALUES(headline), occasion = VALUES(occasion),
-       caption = VALUES(caption), requested_by = VALUES(requested_by), picked_at = NOW(3), updated_at = NOW()`,
-    [id, date, slot, option, idea.headline.slice(0, 240), idea.occasion.slice(0, 240), fillSchool(idea.caption), userId]
+    `INSERT INTO marketing_ai_posters (id, poster_date, slot, option_no, premium, status, headline, occasion, caption, requested_by, picked_at)
+     VALUES (?, ?, ?, ?, ?, 'working', ?, ?, ?, ?, NOW(3))
+     ON DUPLICATE KEY UPDATE status = 'working', error = NULL, premium = VALUES(premium), headline = VALUES(headline),
+       occasion = VALUES(occasion), caption = VALUES(caption), requested_by = VALUES(requested_by), picked_at = NOW(3), updated_at = NOW()`,
+    [id, date, slot, option, Boolean(premium), idea.headline.slice(0, 240), idea.occasion.slice(0, 240), fillSchool(idea.caption), userId]
   );
   const [rows] = await pool.query("SELECT * FROM marketing_ai_posters WHERE poster_date = ? AND slot = ? AND option_no = ?", [date, slot, option]);
   const row = rows[0];
   running.add(key);
-  design(pool, row, idea, designOverride || askClaude).finally(() => running.delete(key));
+  design(pool, row, idea, designOverride || askClaude, { premium: Boolean(premium) }).finally(() => running.delete(key));
   return row;
 }
 
-async function design(pool, row, idea, ask = askClaude) {
+async function design(pool, row, idea, ask = askClaude, options = {}) {
   try {
-    const result = await ask(idea);
+    const result = await ask(idea, options);
     const jpeg = await render(result.svg);
     await writeFile(imagePath(row.id), jpeg);
     await pool.query(
@@ -374,19 +397,22 @@ async function day(pool, rawDate) {
 }
 
 // Refresh: design the slot's next idea (after the one on show), or a given one.
+// With premium, the idea on show (or the given one) is designed again by the
+// best model.
 async function refresh(pool, user, body) {
   if (!configured()) throw new ValidationError("The AI poster designer is not set up yet. Ask the website administrator to add ANTHROPIC_API_KEY to the server settings.");
   const date = checkDate(body?.date, indiaClock().date);
   const slot = checkSlot(body?.slot);
+  const premium = body?.premium === true;
   const ideas = ideasFor(date, slot);
   if (!ideas.length) throw new ValidationError("The poster planner has no poster for that day");
   let option = Number(body?.option);
   if (!ideas.some((idea) => idea.option === option)) {
     const current = await currentFor(pool, date, slot);
     const index = current ? ideas.findIndex((idea) => idea.option === current.option_no) : -1;
-    option = ideas[(index + 1) % ideas.length].option;
+    option = premium && index >= 0 ? current.option_no : ideas[(index + 1) % ideas.length].option;
   }
-  const row = await start(pool, { date, slot, option, userId: user?.id || null });
+  const row = await start(pool, { date, slot, option, premium, userId: user?.id || null });
   return { poster: view(row), ...(await day(pool, date)) };
 }
 
@@ -456,6 +482,7 @@ module.exports = {
   ideaFor,
   fillSchool,
   designRequest,
+  buildRequest,
   cleanSvg,
   render,
   design,
