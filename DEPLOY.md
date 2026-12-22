@@ -397,3 +397,37 @@ are counted for the campaign. Uploaded photos and saved posters are kept in
 uploads). Optional: `PUBLIC_SITE_URL=https://www.vellorapreschool.com` in
 `.env` fixes the address printed in links and QR codes; without it the
 address the office used to open the portal is used.
+
+## Daily AI poster, templates in the app (migration 009)
+
+This update adds the `@anthropic-ai/sdk` package and migration 009:
+
+```bash
+cd /var/www/vellora/vellora
+git pull origin main
+npm ci --omit=dev
+for f in db/migrations/*.sql; do mysql vellora_db < "$f"; done
+nano .env              # add ANTHROPIC_API_KEY=... (see below)
+pm2 restart vellora --update-env
+```
+
+- **API key.** Create a key at console.anthropic.com (Settings, API keys) and
+  put it in `.env` as `ANTHROPIC_API_KEY=...`. Never paste it in chat, email
+  or git. Without a key the AI poster panel says so and everything else works.
+- **Optional:** `POSTER_AI_MODEL` (default `claude-opus-5-5`) and
+  `POSTER_AI_EFFORT` (default `medium`).
+- **When it runs.** Every morning from 6 AM India time the server designs one
+  poster for the day (and one for the extra occasion, if the planner has one)
+  from option 1 of `data/poster-planner.json.gz`. Refresh in the portal or the
+  app designs the next of the day's 10 ideas. Each design costs roughly
+  US$0.30 of API credit.
+- **Files.** Posters are kept in `UPLOADS_DIR/marketing/daily` (backed up with
+  the other uploads).
+- **Fonts.** After the first poster, open it and check the Hindi/Marathi text
+  and the rounded headings look right. If letters show as boxes, install
+  fonts: `apt install fonts-noto-core fonts-noto-extra` and restart.
+- **Marketing teacher.** In the mobile app, App logins, turn on "Can use
+  Marketing" for a staff member to let them use the Marketing screen.
+- **New planner.** To load a new year's Excel planner run
+  `python3 scripts/poster-planner-to-json.py <planner.xlsx>` and commit
+  `data/poster-planner.json.gz`.

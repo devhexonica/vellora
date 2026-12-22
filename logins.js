@@ -64,7 +64,7 @@ async function list(pool, user) {
   }
 
   const [staffRows] = await pool.query(
-    "SELECT ps.id, ps.name, ps.data, u.id AS user_id, u.mobile, u.is_active, u.must_change_password, u.password_hash, u.last_login_at "
+    "SELECT ps.id, ps.name, ps.data, u.id AS user_id, u.mobile, u.is_active, u.must_change_password, u.password_hash, u.last_login_at, u.role, u.marketing_access "
       + "FROM portal_staff ps LEFT JOIN users u ON u.id = ps.user_id ORDER BY ps.name"
   );
   const staff = staffRows.map((row) => {
@@ -79,6 +79,8 @@ async function list(pool, user) {
       status: row.mobile ? loginStatus(row) : "nomobile",
       lastLoginAt: row.last_login_at || null,
       self: row.user_id === user.id,
+      // Marketing in the app: always for the principal, else if allowed.
+      marketing: OFFICE_ROLES.includes(row.role) ? "always" : Boolean(row.marketing_access),
     };
   });
 
@@ -112,4 +114,21 @@ async function issueStaffPassword(pool, user, staffId) {
   return { name: row.name, mobile: row.mobile, password };
 }
 
-module.exports = { NotFoundError, loginStatus, list, issueStaffPassword };
+// Lets a staff member (e.g. the marketing teacher) use Marketing in the app,
+// or stops it.
+async function setMarketingAccess(pool, user, staffId, allowed) {
+  assertOffice(user);
+  if (typeof staffId !== "string" || !ID_PATTERN.test(staffId)) throw new NotFoundError("Staff member not found");
+  const [rows] = await pool.query(
+    "SELECT ps.name, u.id, u.role FROM portal_staff ps LEFT JOIN users u ON u.id = ps.user_id WHERE ps.id = ? LIMIT 1",
+    [staffId]
+  );
+  const row = rows[0];
+  if (!row) throw new NotFoundError("Staff member not found");
+  if (!row.id) throw new ValidationError(`${row.name} has no app login yet: add their mobile number in their staff details first`);
+  if (OFFICE_ROLES.includes(row.role)) throw new ValidationError(`${row.name} can always use Marketing`);
+  await pool.query("UPDATE users SET marketing_access = ? WHERE id = ?", [Boolean(allowed), row.id]);
+  return { name: row.name, marketing: Boolean(allowed) };
+}
+
+module.exports = { NotFoundError, loginStatus, list, issueStaffPassword, setMarketingAccess };

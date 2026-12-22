@@ -35,8 +35,8 @@ test("codes are upper-cased and look-alike characters are refused", () => {
 
 test("only the office can use marketing", async () => {
   const pool = fakePool(() => []);
-  await assert.rejects(marketing.overview(pool, { id: "t", role: "teacher" }, "https://x"), /principal and the office/);
-  await assert.rejects(marketing.save(pool, { id: "p", role: "parent" }, { name: "A", headline: "B" }, "https://x"), /principal and the office/);
+  await assert.rejects(marketing.overview(pool, { id: "t", role: "teacher" }, "https://x"), /staff allowed by the principal/);
+  await assert.rejects(marketing.save(pool, { id: "p", role: "parent" }, { name: "A", headline: "B" }, "https://x"), /staff allowed by the principal/);
 });
 
 test("saving checks the name, headline, points and photo", async () => {

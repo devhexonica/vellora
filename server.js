@@ -27,6 +27,7 @@ const certificates = require("./certificates");
 const admissions = require("./admissions");
 const inventory = require("./inventory");
 const marketing = require("./marketing");
+const posterAi = require("./poster-ai");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
@@ -117,7 +118,7 @@ const isSameOrigin = (request) => {
 const VALIDATION_ERRORS = [students.ValidationError, staff.ValidationError];
 const NOT_FOUND_ERRORS = [staffApp.NotFoundError, homework.NotFoundError, parents.NotFoundError, office.NotFoundError,
   messages.NotFoundError, certificates.NotFoundError, admissions.NotFoundError, inventory.NotFoundError, logins.NotFoundError,
-  marketing.NotFoundError];
+  marketing.NotFoundError, posterAi.NotFoundError];
 
 // This site's address for links printed on posters: PUBLIC_SITE_URL, or the
 // address the request came to.
@@ -147,6 +148,8 @@ const ALL_MOBILE = mobile.MOBILE_ROLES;
 const STAFF_APP = staffApp.STAFF_ROLES;
 const TEACHERS = ["teacher", "assistant_teacher"];
 const ADMINS = students.ADMIN_ROLES;
+// Marketing: the office, and staff the principal allowed (checked in marketing.js).
+const MARKETERS = [...new Set([...ADMINS, ...STAFF_APP])];
 
 // Runs an API handler: requires a database; for roles, a valid session
 // (cookie or bearer) with one of them; for a body, reads it as JSON. Browser
@@ -272,6 +275,7 @@ const routes = new Map([
       user: mobile.publicUser(user),
       isStaff: STAFF_APP.includes(user.role),
       isOffice: ADMINS.includes(user.role),
+      canMarket: user.must_change_password ? false : await marketing.hasAccess(pool, user).catch(() => false),
       childrenCount: user.must_change_password ? 0 : (await students.childrenOf(pool, user)).length,
       unread: user.must_change_password ? 0 : (await notifications.unreadCount(pool, user)).unread,
       unreadMessages: user.must_change_password ? 0 : await messages.unreadTotal(pool, user),
@@ -344,14 +348,26 @@ const routes = new Map([
     ({ pool, user, payload }) => admissions.create(pool, user, payload))],
 
   // Marketing Studio (office, website and app).
-  ["GET /api/marketing", (request, response) => handleApi(request, response, { roles: ADMINS },
+  ["GET /api/marketing", (request, response) => handleApi(request, response, { roles: MARKETERS },
     ({ pool, user }) => marketing.overview(pool, user, siteOrigin(request)))],
   ["POST /api/marketing/campaigns", (request, response) => handleApi(request, response,
-    { roles: ADMINS, body: true, bodyLimit: 64 * 1024, failure: "The campaign could not be saved" },
+    { roles: MARKETERS, body: true, bodyLimit: 64 * 1024, failure: "The campaign could not be saved" },
     ({ pool, user, payload }) => marketing.save(pool, user, payload, siteOrigin(request)))],
   ["POST /api/marketing/photos", (request, response) => handleApi(request, response,
-    { roles: ADMINS, body: true, bodyLimit: 18 * 1024 * 1024, failure: "The photo could not be saved" },
+    { roles: MARKETERS, body: true, bodyLimit: 18 * 1024 * 1024, failure: "The photo could not be saved" },
     ({ pool, user, payload }) => marketing.addPhoto(pool, user, payload))],
+
+  ["GET /api/marketing/ai", (request, response) => handleApi(request, response, { roles: MARKETERS },
+    async ({ pool, user }) => {
+      await marketing.assertOffice(pool, user);
+      return posterAi.day(pool, queryOf(request).get("date"));
+    })],
+  ["POST /api/marketing/ai/refresh", (request, response) => handleApi(request, response,
+    { roles: MARKETERS, body: true, failure: "The poster could not be started" },
+    async ({ pool, user, payload }) => {
+      await marketing.assertOffice(pool, user);
+      return posterAi.refresh(pool, user, payload);
+    })],
 
   // Inventory (office).
   ["GET /api/inventory", (request, response) => handleApi(request, response, { roles: ADMINS },
@@ -517,22 +533,38 @@ const patternRoutes = [
     ({ pool, user, payload }) => inventory.move(pool, user, id, payload))],
   ["POST", /^\/api\/inventory\/items\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
     ({ pool, user }) => inventory.removeItem(pool, user, id))],
-  ["POST", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/archive$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS, body: true },
+  ["POST", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/archive$/, (request, response, [, id]) => handleApi(request, response, { roles: MARKETERS, body: true },
     ({ pool, user, payload }) => marketing.setArchived(pool, user, id, payload?.archived !== false, siteOrigin(request)))],
-  ["POST", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+  ["POST", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: MARKETERS },
     ({ pool, user }) => marketing.remove(pool, user, id))],
   ["POST", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/poster$/, (request, response, [, id]) => handleApi(request, response,
-    { roles: ADMINS, body: true, bodyLimit: 10 * 1024 * 1024, failure: "The poster could not be saved" },
+    { roles: MARKETERS, body: true, bodyLimit: 10 * 1024 * 1024, failure: "The poster could not be saved" },
     ({ pool, user, payload }) => marketing.savePoster(pool, user, id, payload))],
-  ["GET", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/poster$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+  ["GET", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/poster$/, (request, response, [, id]) => handleApi(request, response, { roles: MARKETERS },
     async ({ pool, user }) => {
       const file = await marketing.posterFile(pool, user, id);
       return new FileResult(file.buffer, "image/jpeg", { cache: "private, no-cache" });
     })],
-  ["GET", /^\/api\/marketing\/photos\/([0-9a-f-]{36})$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+  ["GET", /^\/api\/marketing\/photos\/([0-9a-f-]{36})$/, (request, response, [, id]) => handleApi(request, response, { roles: MARKETERS },
     async ({ pool, user }) => new FileResult(await marketing.photoFile(pool, user, id), "image/jpeg", { cache: "private, max-age=86400" }))],
-  ["POST", /^\/api\/marketing\/photos\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+  ["POST", /^\/api\/marketing\/photos\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: MARKETERS },
     ({ pool, user }) => marketing.removePhoto(pool, user, id))],
+  ["POST", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/render$/, (request, response, [, id]) => handleApi(request, response,
+    { roles: MARKETERS, failure: "The poster could not be drawn" },
+    ({ pool, user }) => marketing.renderPoster(pool, user, id, siteOrigin(request)))],
+  ["POST", /^\/api\/marketing\/ai\/([0-9a-f-]{36})\/pick$/, (request, response, [, id]) => handleApi(request, response, { roles: MARKETERS },
+    async ({ pool, user }) => {
+      await marketing.assertOffice(pool, user);
+      return posterAi.pick(pool, id);
+    })],
+  ["GET", /^\/api\/marketing\/ai\/([0-9a-f-]{36})\/image$/, (request, response, [, id]) => handleApi(request, response, { roles: MARKETERS },
+    async ({ pool, user }) => {
+      await marketing.assertOffice(pool, user);
+      const file = await posterAi.image(pool, id);
+      return new FileResult(file.buffer, "image/jpeg", { fileName: file.fileName, cache: "private, max-age=86400" });
+    })],
+  ["POST", /^\/api\/mobile\/office\/staff\/([A-Za-z0-9_.:-]{1,64})\/marketing$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => logins.setMarketingAccess(pool, user, id, payload?.allowed === true))],
   ["GET", /^\/api\/backups\/(vellora-\d{4}-\d{2}-\d{2}_\d{4}\.tar\.gz)$/, (request, response, [, name]) => handleApi(request, response, { roles: WEB_LOGIN_ROLES },
     async () => {
       const file = backups.filePath(name);
@@ -805,4 +837,5 @@ server.listen(port, host, () => {
   }
   reminders.start(db.getPool);
   backups.start(db.getPool);
+  posterAi.startSchedule(db.getPool);
 });

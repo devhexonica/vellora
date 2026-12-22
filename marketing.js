@@ -10,6 +10,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const qrcode = require("qrcode-generator");
 const { ValidationError } = require("./students");
+const templates = require("./marketing-templates");
 
 const OFFICE_ROLES = ["superadmin", "admin", "principal"];
 const LANGUAGES = ["en", "mr", "hi"];
@@ -30,9 +31,17 @@ const SITE_PHOTOS = [
 
 class NotFoundError extends Error {}
 
-const assertOffice = (user) => {
-  if (!OFFICE_ROLES.includes(user?.role)) throw new ValidationError("Only the principal and the office can use Marketing");
-};
+// The principal and the office, and staff members the principal has allowed
+// to use Marketing (users.marketing_access, e.g. the marketing teacher).
+async function hasAccess(pool, user) {
+  if (OFFICE_ROLES.includes(user?.role)) return true;
+  if (!user?.id || user.role === "parent") return false;
+  const [rows] = await pool.query("SELECT marketing_access FROM users WHERE id = ? AND is_active = TRUE LIMIT 1", [user.id]);
+  return Boolean(rows[0]?.marketing_access);
+}
+async function assertOffice(pool, user) {
+  if (!(await hasAccess(pool, user))) throw new ValidationError("Only the principal, the office and staff allowed by the principal can use Marketing");
+}
 const text = (value, max) => String(value ?? "").replace(/\r\n?/g, "\n").trim().slice(0, max);
 const oneLine = (value, max) => text(value, max * 2).replace(/\s+/g, " ").slice(0, max);
 const uploadsRoot = () => path.resolve(process.env.UPLOADS_DIR || path.join(__dirname, "uploads"));
@@ -151,7 +160,7 @@ async function fields(pool, body) {
 // Everything the Marketing tab shows: campaigns with their numbers, the photo
 // library, and the enquiries that came from no campaign.
 async function overview(pool, user, origin) {
-  assertOffice(user);
+  await assertOffice(pool, user);
   const [rows] = await pool.query(`${STATS_SELECT} ORDER BY c.archived, c.updated_at DESC`);
   const [photos] = await pool.query("SELECT id, title, width, height, created_at FROM marketing_photos ORDER BY created_at DESC");
   const [other] = await pool.query(
@@ -169,11 +178,13 @@ async function overview(pool, user, origin) {
     ],
     noCampaign: { website: unknown("website"), office: unknown("office") },
     origin,
+    templates: templates.forApp(),
+    themes: Object.entries(templates.THEMES).map(([key, theme]) => ({ key, name: theme.name, colors: [theme.background[0], theme.accent, theme.ink] })),
   };
 }
 
 async function save(pool, user, body, origin) {
-  assertOffice(user);
+  await assertOffice(pool, user);
   const data = await fields(pool, body);
   if (body?.id) {
     const row = await getRow(pool, body.id);
@@ -199,7 +210,7 @@ async function save(pool, user, body, origin) {
 }
 
 async function setArchived(pool, user, id, archived, origin) {
-  assertOffice(user);
+  await assertOffice(pool, user);
   const row = await getRow(pool, id);
   await pool.query("UPDATE marketing_campaigns SET archived = ?, updated_by = ? WHERE id = ?", [Boolean(archived), user.id, row.id]);
   return { campaign: view(await getRow(pool, row.id), origin) };
@@ -207,7 +218,7 @@ async function setArchived(pool, user, id, archived, origin) {
 
 // Deletes a campaign. Its enquiries stay, no longer marked with it.
 async function remove(pool, user, id) {
-  assertOffice(user);
+  await assertOffice(pool, user);
   const row = await getRow(pool, id);
   await pool.query("DELETE FROM marketing_campaigns WHERE id = ?", [row.id]);
   await fs.promises.rm(posterPath(row.id), { force: true });
@@ -244,7 +255,7 @@ async function writeFile(file, data) {
 
 // Keeps the rendered Instagram-post poster, so the office app can share it.
 async function savePoster(pool, user, id, body) {
-  assertOffice(user);
+  await assertOffice(pool, user);
   const row = await getRow(pool, id);
   const { data } = await toJpeg(decodeImage(body?.image), 1350, 88);
   await writeFile(posterPath(row.id), data);
@@ -252,8 +263,20 @@ async function savePoster(pool, user, id, body) {
   return { saved: true };
 }
 
+// Draws the poster on the server (campaigns made or changed in the app).
+async function renderPoster(pool, user, id, origin) {
+  await assertOffice(pool, user);
+  const campaign = view(await getRow(pool, id), origin);
+  const { renderCampaign, photoBuffer } = require("./poster-render");
+  const photo = await photoBuffer(campaign, async (photoId) => fs.promises.readFile(photoPath(photoId)));
+  const jpeg = await renderCampaign(campaign, photo);
+  await writeFile(posterPath(campaign.id), jpeg);
+  await pool.query("UPDATE marketing_campaigns SET poster_at = NOW() WHERE id = ?", [campaign.id]);
+  return { campaign: view(await getRow(pool, campaign.id), origin) };
+}
+
 async function posterFile(pool, user, id) {
-  assertOffice(user);
+  await assertOffice(pool, user);
   const row = await getRow(pool, id);
   try {
     return { buffer: await fs.promises.readFile(posterPath(row.id)), fileName: `vellora-${row.code}.jpg` };
@@ -263,7 +286,7 @@ async function posterFile(pool, user, id) {
 }
 
 async function addPhoto(pool, user, body) {
-  assertOffice(user);
+  await assertOffice(pool, user);
   const { data, info } = await toJpeg(decodeImage(body?.image), 2000, 85);
   const id = crypto.randomUUID();
   await writeFile(photoPath(id), data);
@@ -275,7 +298,7 @@ async function addPhoto(pool, user, body) {
 }
 
 async function photoFile(pool, user, id) {
-  assertOffice(user);
+  await assertOffice(pool, user);
   if (!UUID.test(String(id))) throw new NotFoundError("Photo not found");
   const [rows] = await pool.query("SELECT id FROM marketing_photos WHERE id = ? LIMIT 1", [String(id)]);
   if (!rows[0]) throw new NotFoundError("Photo not found");
@@ -288,7 +311,7 @@ async function photoFile(pool, user, id) {
 
 // Deletes a photo; campaigns that used it keep their text, without a photo.
 async function removePhoto(pool, user, id) {
-  assertOffice(user);
+  await assertOffice(pool, user);
   if (!UUID.test(String(id))) throw new NotFoundError("Photo not found");
   const [result] = await pool.query("DELETE FROM marketing_photos WHERE id = ?", [String(id)]);
   if (!result.affectedRows) throw new NotFoundError("Photo not found");
@@ -344,6 +367,8 @@ module.exports = {
   THEMES,
   SITE_PHOTOS,
   NotFoundError,
+  hasAccess,
+  assertOffice,
   linkFor,
   qrFor,
   normalizeCode,
@@ -352,6 +377,7 @@ module.exports = {
   setArchived,
   remove,
   savePoster,
+  renderPoster,
   posterFile,
   addPhoto,
   photoFile,
