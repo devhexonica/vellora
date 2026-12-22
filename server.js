@@ -472,7 +472,12 @@ const patternRoutes = [
       const result = await certificates.pdf(pool, user, id);
       return pdfResult(result.buffer, safeFileName(result.fileName));
     })],
-  ["POST", /^\/api\/admissions\/([0-9a-f-]{36})$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS, body: true },
+  ["GET", /^\/api\/receipts\/([A-Za-z0-9_.:-]{1,80})\/pdf$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    async ({ pool, user }) => {
+      const { student, receipt } = await office.receiptData(pool, user, id);
+      return pdfResult(await pdf.feeReceipt(student, receipt), safeFileName(`vellora-receipt-${receipt.receiptNumber || receipt.id}.pdf`));
+    })],
+  ["POST", /^\/api\/admissions\/([0-9a-f-]{36})$/,(request, response, [, id]) => handleApi(request, response, { roles: ADMINS, body: true },
     ({ pool, user, payload }) => admissions.update(pool, user, id, payload))],
   ["POST", /^\/api\/admissions\/([0-9a-f-]{36})\/admit$/, (request, response, [, id]) => handleApi(request, response,
     { roles: ADMINS, body: true, failure: "The child could not be admitted" },

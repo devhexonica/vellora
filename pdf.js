@@ -1,6 +1,7 @@
 // PDF documents for the mobile app: offer letter and payslip for staff, fee
 // receipt and fee statement for parents. Built with pdfkit's standard fonts,
-// which have no rupee sign, so amounts are written "Rs. 12,345".
+// which have no rupee sign, so amounts are written "Rs. 12,345" (the fee
+// receipt, in receipt-pdf.js, embeds Noto Sans and shows "₹").
 const PDFDocument = require("pdfkit");
 
 const SCHOOL = "Vellora English Medium Preschool";
@@ -109,29 +110,8 @@ const slotRows = (feeSlots) => Object.entries(feeSlots || {}).map(([key, slot]) 
   `${rupees(slot?.paidAmount)} of ${rupees(slot?.amount)} - ${slot?.status || "Pending"}`,
 ]);
 
-function feeReceipt(student, receipt) {
-  return render(`Fee Receipt ${receipt.receiptNumber || ""}`.trim(), (doc) => {
-    table(doc, [
-      ["Receipt number", receipt.receiptNumber],
-      ["Date", longDate(receipt.paidDate)],
-      ["Student", student.name],
-      ["Class / Roll number", `${student.className || "-"} / ${student.rollNumber || "-"}`],
-      ["Academic year", receipt.academicYear || "-"],
-    ]);
-    table(doc, [
-      ["Paid towards", receipt.slotName || receipt.slotKey],
-      ["Amount received", rupees(receipt.amountPaid), true],
-      ["Payment mode", receipt.paymentMode || "-"],
-      ["Transaction reference", receipt.transactionRef || "-"],
-      ["Received by", receipt.receivedBy || "School office"],
-    ]);
-    table(doc, [
-      ["Total fees for the year", rupees(receipt.totalStudentFees)],
-      ["Paid so far", rupees(receipt.totalPaidSoFar)],
-      ["Balance", rupees(receipt.remainingFees)],
-    ]);
-  });
-}
+// The fee receipt has its own design (receipt-pdf.js).
+const { feeReceipt } = require("./receipt-pdf");
 
 function feeStatement(student) {
   return render("Fee Statement", (doc) => {

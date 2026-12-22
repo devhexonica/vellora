@@ -394,6 +394,16 @@ async function reports(pool, user, month = null, now = new Date()) {
   };
 }
 
+// A receipt and its student, for the office's receipt PDF. The student may
+// have been removed since; the receipt keeps the name, class and mobile.
+async function receiptData(pool, user, receiptId) {
+  assertOffice(user);
+  const receipt = typeof receiptId === "string" ? await records.getRecord(pool, "receipts", receiptId) : null;
+  if (!receipt) throw new NotFoundError("Receipt not found");
+  const student = (receipt.studentId && await students.getStudent(pool, receipt.studentId)) || {};
+  return { receipt, student };
+}
+
 module.exports = {
   OFFICE_ROLES,
   CLASS_FEES,
@@ -409,6 +419,7 @@ module.exports = {
   studentDetail,
   saveStudent,
   recordPayment,
+  receiptData,
   staffDay,
   markAttendance,
   leaveList,
