@@ -14,6 +14,7 @@ const staffApp = require("./staff-app");
 const homework = require("./homework");
 const marks = require("./marks");
 const parents = require("./parents");
+const logins = require("./logins");
 const pdf = require("./pdf");
 const notifications = require("./notifications");
 const reminders = require("./reminders");
@@ -107,7 +108,7 @@ const isSameOrigin = (request) => {
 
 const VALIDATION_ERRORS = [students.ValidationError, staff.ValidationError];
 const NOT_FOUND_ERRORS = [staffApp.NotFoundError, homework.NotFoundError, parents.NotFoundError, office.NotFoundError,
-  messages.NotFoundError, certificates.NotFoundError, admissions.NotFoundError, inventory.NotFoundError];
+  messages.NotFoundError, certificates.NotFoundError, admissions.NotFoundError, inventory.NotFoundError, logins.NotFoundError];
 
 // The website's admission enquiry form: at most 5 enquiries an hour per address.
 const enquiryLimiter = auth.createAttemptLimiter({ maxFailures: 5, windowMs: 60 * 60_000 });
@@ -413,6 +414,8 @@ const routes = new Map([
     ({ pool, user }) => parents.accounts(pool, user))],
   ["POST /api/parents/password", (request, response) => handleApi(request, response, { roles: ADMINS, body: true },
     ({ pool, user, payload }) => parents.issuePassword(pool, user, payload))],
+  ["GET /api/mobile/office/logins", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => logins.list(pool, user))],
   ["POST /api/mobile/change-password", (request, response) => {
     if (refuseIfLimited(request, response)) return;
     return handleApi(request, response, { roles: mobile.MOBILE_ROLES, allowPasswordChangePending: true, body: true },
@@ -472,6 +475,8 @@ const patternRoutes = [
       const result = await certificates.pdf(pool, user, id);
       return pdfResult(result.buffer, safeFileName(result.fileName));
     })],
+  ["POST", /^\/api\/mobile\/office\/staff\/([A-Za-z0-9_.:-]{1,64})\/password$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => logins.issueStaffPassword(pool, user, id))],
   ["GET", /^\/api\/receipts\/([A-Za-z0-9_.:-]{1,80})\/pdf$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
     async ({ pool, user }) => {
       const { student, receipt } = await office.receiptData(pool, user, id);
