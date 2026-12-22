@@ -88,7 +88,6 @@ const palettes = [
   { background: "#e8f7ed", teal: "#087f70", coral: "#ef8067", purple: "#9683cf", yellow: "#f3bd35" },
 ];
 const oauthStates = new Map();
-const failedAuthAttempts = new Map();
 let runningJob = false;
 
 const json = (response, status, value) => {
@@ -105,71 +104,26 @@ const redirect = (response, location) => {
   response.end();
 };
 
-const getBasicAuthConfig = () => ({
-  username: process.env.MARKETING_ADMIN_USERNAME,
-  password: process.env.MARKETING_ADMIN_PASSWORD,
-});
-
-const safeEqual = (left, right) => {
-  const leftBuffer = Buffer.from(left || "");
-  const rightBuffer = Buffer.from(right || "");
-  return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
+// The console uses the staff portal's sign-in (the session cookie); the
+// server passes isAllowed(request) to handle(). Signed-out visitors to the
+// page are sent to the portal; API calls get 401.
+const signedOut = (response, pathname) => {
+  if (pathname.startsWith("/marketing-api/")) {
+    json(response, 401, { error: "Sign in to the staff portal first." });
+    return;
+  }
+  redirect(response, "/staff/");
 };
 
-const authorized = (request) => {
-  const { username, password } = getBasicAuthConfig();
-  if (!username || !password) return false;
-  const match = /^Basic\s+(.+)$/i.exec(request.headers.authorization || "");
-  if (!match) return false;
-
-  let decoded;
+// Browsers send Origin on cross-site requests; with a cookie sign-in, changes
+// must come from this site.
+const sameOrigin = (request) => {
+  const origin = request.headers.origin;
+  if (!origin) return true;
   try {
-    decoded = Buffer.from(match[1], "base64").toString("utf8");
+    return new URL(origin).host === request.headers.host;
   } catch {
     return false;
-  }
-
-  const separator = decoded.indexOf(":");
-  return separator >= 0
-    && safeEqual(decoded.slice(0, separator), username)
-    && safeEqual(decoded.slice(separator + 1), password);
-};
-
-const protectedResponse = (response) => {
-  response.writeHead(401, {
-    "WWW-Authenticate": 'Basic realm="Vellora Marketing Agent", charset="UTF-8"',
-    "Cache-Control": "no-store",
-  });
-  response.end("Authentication required");
-};
-
-const authenticationAllowed = (request) => {
-  const key = request.socket.remoteAddress || "unknown";
-  const now = Date.now();
-  const attempts = failedAuthAttempts.get(key) || { count: 0, resetAt: now + 60_000 };
-  if (attempts.resetAt <= now) {
-    failedAuthAttempts.set(key, { count: 0, resetAt: now + 60_000 });
-    return true;
-  }
-  if (failedAuthAttempts.size > 1_000) {
-    for (const [address, entry] of failedAuthAttempts) {
-      if (entry.resetAt <= now) failedAuthAttempts.delete(address);
-    }
-  }
-  if (failedAuthAttempts.size > 1_000) return false;
-  if (attempts.count >= 20) return false;
-  return true;
-};
-
-const recordAuthenticationFailure = (request) => {
-  const key = request.socket.remoteAddress || "unknown";
-  const now = Date.now();
-  const attempts = failedAuthAttempts.get(key) || { count: 0, resetAt: now + 60_000 };
-  if (attempts.resetAt <= now) {
-    failedAuthAttempts.set(key, { count: 1, resetAt: now + 60_000 });
-  } else {
-    attempts.count += 1;
-    failedAuthAttempts.set(key, attempts);
   }
 };
 
@@ -304,13 +258,11 @@ const makeStatus = async () => {
     tokenError = error.message;
   }
   const config = getInstagramConfig();
-  const basicAuthReady = Boolean(process.env.MARKETING_ADMIN_USERNAME && process.env.MARKETING_ADMIN_PASSWORD);
   const metaReady = Boolean(config.appId && config.appSecret && config.graphVersionValid && getRedirectUri());
   const publicMediaReady = Boolean(getBaseUrl());
   const connected = Boolean(token?.instagramUserId && token?.accessToken);
   const tokenExpired = Boolean(token?.expiresAt && Date.parse(token.expiresAt) <= Date.now());
   const missing = [];
-  if (!basicAuthReady) missing.push("Set MARKETING_ADMIN_USERNAME and MARKETING_ADMIN_PASSWORD.");
   if (!config.encryptionReady) missing.push("Set MARKETING_TOKEN_ENCRYPTION_KEY (base64-encoded 32-byte key).");
   if (!metaReady) missing.push("Configure META_APP_ID, META_APP_SECRET, META_GRAPH_API_VERSION and the OAuth redirect URI.");
   if (!publicMediaReady) missing.push("Set MARKETING_PUBLIC_URL to the deployed HTTPS origin so Instagram can fetch poster images.");
@@ -714,7 +666,7 @@ const serveFile = async (response, filePath, contentType) => {
   }
 };
 
-const handle = (request, response) => {
+const handle = (request, response, options = {}) => {
   let url;
   try {
     url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
@@ -749,17 +701,31 @@ const handle = (request, response) => {
     return true;
   }
 
+  // Instagram's OAuth callback arrives without the sign-in; it is checked by
+  // its one-time state instead.
   const isOAuthCallback = pathname === "/marketing-api/oauth/instagram/callback";
-  if (!isOAuthCallback && !authenticationAllowed(request)) {
-    response.writeHead(429, { "Retry-After": "60", "Cache-Control": "no-store" });
-    response.end("Too many authentication attempts");
+  if (isOAuthCallback) {
+    serve(request, response, url, pathname);
     return true;
   }
-  if (!isOAuthCallback && !authorized(request)) {
-    recordAuthenticationFailure(request);
-    protectedResponse(response);
+  if (!["GET", "HEAD", "OPTIONS"].includes(request.method) && !sameOrigin(request)) {
+    json(response, 403, { error: "Cross-origin request rejected" });
     return true;
   }
+  void Promise.resolve(options.isAllowed ? options.isAllowed(request) : false)
+    .catch((error) => {
+      console.error("Marketing console sign-in check failed:", error.message);
+      return false;
+    })
+    .then((allowed) => {
+      if (!allowed) signedOut(response, pathname);
+      else serve(request, response, url, pathname);
+    });
+  return true;
+};
+
+// Serves the console page, its files and its API (after the sign-in check).
+const serve = (request, response, url, pathname) => {
   if (request.method === "OPTIONS") {
     response.writeHead(204, { Allow: "GET, HEAD, POST, DELETE, OPTIONS" });
     response.end();

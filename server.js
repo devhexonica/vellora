@@ -691,7 +691,13 @@ const server = http.createServer(async (request, response) => {
     return;
   }
 
-  if (marketingAgent.handle(request, response)) {
+  // The Marketing Agent console: website administrators signed in to the portal.
+  if (marketingAgent.handle(request, response, {
+    isAllowed: async (incoming) => {
+      const pool = db.getPool();
+      return Boolean(pool && (await auth.authorize(pool, incoming, WEB_LOGIN_ROLES)).user);
+    },
+  })) {
     return;
   }
 

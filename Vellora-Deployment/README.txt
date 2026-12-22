@@ -92,10 +92,11 @@ and reviewed copy, and publish one Instagram post per day at the configured
 India time. This first rollout uses a branded template rather than AI-generated
 artwork. The Google Business Profile connector is gated until Google API access
 is available. The selected review policy is to thank every review.
+It uses the staff portal's sign-in: website administrators signed in to the
+portal can open it; anyone else is sent to the portal's login page.
 
 Before exposing the server to the internet, configure these as host environment
 variables (never commit actual values):
-- MARKETING_ADMIN_USERNAME and MARKETING_ADMIN_PASSWORD: unique console login
 - MARKETING_TOKEN_ENCRYPTION_KEY: base64 for 32 random bytes
 - MARKETING_PUBLIC_URL: the public HTTPS origin of this server
 - META_APP_ID and META_APP_SECRET: credentials for your Meta developer app
