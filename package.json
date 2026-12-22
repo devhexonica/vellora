@@ -17,6 +17,7 @@
     "dotenv": "^16.6.1",
     "mysql2": "^3.27.0",
     "pdfkit": "^0.17.2",
+    "qrcode-generator": "^2.0.4",
     "sharp": "^0.35.5"
   },
   "devDependencies": {

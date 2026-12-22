@@ -26,6 +26,7 @@ const messages = require("./messages");
 const certificates = require("./certificates");
 const admissions = require("./admissions");
 const inventory = require("./inventory");
+const marketing = require("./marketing");
 
 const host = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const port = Number(process.env.PORT || 4173);
@@ -48,6 +49,12 @@ const publicFiles = new Set([
   "assets/syllabus-senior-kg.pdf",
   "assets/vellora-hero-learning.jpeg",
   "assets/vellora-elephant-logo.png",
+  // Poster fonts for Marketing Studio.
+  "assets/fonts/Fredoka-SemiBold.ttf",
+  "assets/fonts/NotoSans-SemiBold.ttf",
+  "assets/fonts/NotoSans-Bold.ttf",
+  "assets/fonts/NotoSansDevanagari-SemiBold.ttf",
+  "assets/fonts/NotoSansDevanagari-Bold.ttf",
   "index.html",
   "script.js",
   "styles.css",
@@ -61,6 +68,7 @@ const contentTypes = new Map([
   [".pdf", "application/pdf"],
   [".png", "image/png"],
   [".svg", "image/svg+xml"],
+  [".ttf", "font/ttf"],
 ]);
 
 const sendJson = (response, status, value, headers = {}) => {
@@ -108,7 +116,13 @@ const isSameOrigin = (request) => {
 
 const VALIDATION_ERRORS = [students.ValidationError, staff.ValidationError];
 const NOT_FOUND_ERRORS = [staffApp.NotFoundError, homework.NotFoundError, parents.NotFoundError, office.NotFoundError,
-  messages.NotFoundError, certificates.NotFoundError, admissions.NotFoundError, inventory.NotFoundError, logins.NotFoundError];
+  messages.NotFoundError, certificates.NotFoundError, admissions.NotFoundError, inventory.NotFoundError, logins.NotFoundError,
+  marketing.NotFoundError];
+
+// This site's address for links printed on posters: PUBLIC_SITE_URL, or the
+// address the request came to.
+const siteOrigin = (request) => process.env.PUBLIC_SITE_URL
+  || `${secureCookies ? "https" : "http"}://${request.headers.host || `${host}:${port}`}`;
 
 // The website's admission enquiry form: at most 5 enquiries an hour per address.
 const enquiryLimiter = auth.createAttemptLimiter({ maxFailures: 5, windowMs: 60 * 60_000 });
@@ -329,6 +343,16 @@ const routes = new Map([
   ["POST /api/admissions", (request, response) => handleApi(request, response, { roles: ADMINS, body: true },
     ({ pool, user, payload }) => admissions.create(pool, user, payload))],
 
+  // Marketing Studio (office, website and app).
+  ["GET /api/marketing", (request, response) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => marketing.overview(pool, user, siteOrigin(request)))],
+  ["POST /api/marketing/campaigns", (request, response) => handleApi(request, response,
+    { roles: ADMINS, body: true, bodyLimit: 64 * 1024, failure: "The campaign could not be saved" },
+    ({ pool, user, payload }) => marketing.save(pool, user, payload, siteOrigin(request)))],
+  ["POST /api/marketing/photos", (request, response) => handleApi(request, response,
+    { roles: ADMINS, body: true, bodyLimit: 18 * 1024 * 1024, failure: "The photo could not be saved" },
+    ({ pool, user, payload }) => marketing.addPhoto(pool, user, payload))],
+
   // Inventory (office).
   ["GET /api/inventory", (request, response) => handleApi(request, response, { roles: ADMINS },
     ({ pool, user }) => inventory.items(pool, user))],
@@ -493,6 +517,22 @@ const patternRoutes = [
     ({ pool, user, payload }) => inventory.move(pool, user, id, payload))],
   ["POST", /^\/api\/inventory\/items\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
     ({ pool, user }) => inventory.removeItem(pool, user, id))],
+  ["POST", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/archive$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS, body: true },
+    ({ pool, user, payload }) => marketing.setArchived(pool, user, id, payload?.archived !== false, siteOrigin(request)))],
+  ["POST", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => marketing.remove(pool, user, id))],
+  ["POST", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/poster$/, (request, response, [, id]) => handleApi(request, response,
+    { roles: ADMINS, body: true, bodyLimit: 10 * 1024 * 1024, failure: "The poster could not be saved" },
+    ({ pool, user, payload }) => marketing.savePoster(pool, user, id, payload))],
+  ["GET", /^\/api\/marketing\/campaigns\/([0-9a-f-]{36})\/poster$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    async ({ pool, user }) => {
+      const file = await marketing.posterFile(pool, user, id);
+      return new FileResult(file.buffer, "image/jpeg", { cache: "private, no-cache" });
+    })],
+  ["GET", /^\/api\/marketing\/photos\/([0-9a-f-]{36})$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    async ({ pool, user }) => new FileResult(await marketing.photoFile(pool, user, id), "image/jpeg", { cache: "private, max-age=86400" }))],
+  ["POST", /^\/api\/marketing\/photos\/([0-9a-f-]{36})\/delete$/, (request, response, [, id]) => handleApi(request, response, { roles: ADMINS },
+    ({ pool, user }) => marketing.removePhoto(pool, user, id))],
   ["GET", /^\/api\/backups\/(vellora-\d{4}-\d{2}-\d{2}_\d{4}\.tar\.gz)$/, (request, response, [, name]) => handleApi(request, response, { roles: WEB_LOGIN_ROLES },
     async () => {
       const file = backups.filePath(name);
@@ -627,6 +667,27 @@ const server = http.createServer(async (request, response) => {
 
   if (apiPath.startsWith("/api/")) {
     sendJson(response, 404, { error: "Not found" });
+    return;
+  }
+
+  // A campaign's tracking link (poster QR code): count the visit, then open
+  // the website with the enquiry form, which remembers the campaign.
+  const goMatch = /^\/go\/([A-Za-z0-9]{4,12})\/?$/.exec(apiPath);
+  if (goMatch && (request.method === "GET" || request.method === "HEAD")) {
+    let code = null;
+    const pool = db.getPool();
+    if (pool && request.method === "GET") {
+      try {
+        code = await marketing.visit(pool, goMatch[1], {
+          address: auth.clientAddress(request, trustProxy),
+          userAgent: String(request.headers["user-agent"] || ""),
+        });
+      } catch (error) {
+        console.error("Campaign link visit failed:", error.message);
+      }
+    }
+    response.writeHead(302, { Location: code ? `/?c=${code}#enquiry` : "/", "Cache-Control": "no-store" });
+    response.end();
     return;
   }
 

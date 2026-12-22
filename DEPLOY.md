@@ -383,3 +383,17 @@ What is new:
   uploaded homework photos to `BACKUP_DIR` and keeps the newest 30. The
   portal's **Backups** tab (admins only) makes one now and downloads them.
   Download one every week and keep it off the server.
+
+## Marketing Studio (migration 008)
+
+Run the migrations and `npm ci --omit=dev` as in "Later updates" (this update
+adds the `qrcode-generator` package), then restart. The website's Marketing
+Studio tab now keeps campaigns on the server, with ready templates (English,
+Marathi, Hindi), posters in four sizes, a photo library and a tracking link
+per campaign: `https://www.vellorapreschool.com/go/<code>` (also the poster's
+QR code) counts a visit and opens the enquiry form, and enquiries sent from it
+are counted for the campaign. Uploaded photos and saved posters are kept in
+`UPLOADS_DIR/marketing` (included in the nightly backup with the other
+uploads). Optional: `PUBLIC_SITE_URL=https://www.vellorapreschool.com` in
+`.env` fixes the address printed in links and QR codes; without it the
+address the office used to open the portal is used.

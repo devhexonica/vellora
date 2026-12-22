@@ -92,6 +92,42 @@ if (enquiryDialog instanceof HTMLDialogElement) {
   });
 }
 
+// A visitor from a campaign link (www.../go/CODE -> /?c=CODE#enquiry): keep
+// the campaign for 30 days so an enquiry is counted for it, and open the form.
+const CAMPAIGN_KEY = "vellora_campaign";
+const CAMPAIGN_DAYS = 30;
+
+const readCampaign = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CAMPAIGN_KEY) || "null");
+    if (saved && /^[A-Z2-9]{4,12}$/.test(saved.code) && Date.now() - saved.at < CAMPAIGN_DAYS * 86_400_000) {
+      return saved.code;
+    }
+  } catch {
+    // Storage blocked or unreadable: no campaign.
+  }
+  return "";
+};
+
+{
+  const url = new URL(window.location.href);
+  const code = (url.searchParams.get("c") || "").toUpperCase();
+  if (/^[A-Z2-9]{4,12}$/.test(code)) {
+    try {
+      localStorage.setItem(CAMPAIGN_KEY, JSON.stringify({ code, at: Date.now() }));
+    } catch {
+      // Storage blocked: the enquiry is simply not linked to the campaign.
+    }
+    url.searchParams.delete("c");
+    const openForm = url.hash === "#enquiry";
+    if (openForm) url.hash = "";
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    if (openForm && enquiryDialog instanceof HTMLDialogElement && !enquiryDialog.open) {
+      enquiryDialog.showModal();
+    }
+  }
+}
+
 const enquiryForm = document.querySelector("#enquiry-form");
 
 if (enquiryForm instanceof HTMLFormElement) {
@@ -125,7 +161,7 @@ if (enquiryForm instanceof HTMLFormElement) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       keepalive: true,
-      body: JSON.stringify({ parentName, childName, phone, program, website: String(formData.get("website") || "") }),
+      body: JSON.stringify({ parentName, childName, phone, program, campaign: readCampaign(), website: String(formData.get("website") || "") }),
     }).catch(() => {});
   });
 }

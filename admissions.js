@@ -2,7 +2,9 @@
 // office (walk-ins, calls). The office follows them up (New -> Contacted ->
 // Visited -> Admitted / Not joining); "Admit" creates the student with the
 // class's fees. A website enquiry notifies the principal and office in the app.
+// An enquiry may carry the marketing campaign it came from.
 const crypto = require("node:crypto");
+const marketing = require("./marketing");
 const notifications = require("./notifications");
 const office = require("./office");
 const { normalizeMobile } = require("./staff");
@@ -64,6 +66,8 @@ const view = (row) => ({
   email: row.email,
   message: row.message || "",
   source: row.source,
+  campaignId: row.campaign_id || null,
+  campaignName: row.campaign_name || null,
   status: row.status,
   followUp: dateText(row.follow_up),
   notes: row.notes || "",
@@ -72,20 +76,21 @@ const view = (row) => ({
   updatedAt: row.updated_at,
 });
 
-async function insert(pool, data, source, userId = null) {
+async function insert(pool, data, source, userId = null, campaignId = null) {
   const id = crypto.randomUUID();
   await pool.query(
-    "INSERT INTO admission_enquiries (id, child_name, dob, gender, class_wanted, parent_name, mobile, email, message, source, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    [id, data.child_name, data.dob, data.gender, data.class_wanted, data.parent_name, data.mobile, data.email, data.message, source, userId]
+    "INSERT INTO admission_enquiries (id, child_name, dob, gender, class_wanted, parent_name, mobile, email, message, source, campaign_id, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [id, data.child_name, data.dob, data.gender, data.class_wanted, data.parent_name, data.mobile, data.email, data.message, source, campaignId, userId]
   );
   return id;
 }
 
 // The website's enquiry form (no sign-in). A filled "website" field is a bot.
+// body.campaign: the code of the campaign link the visitor came from.
 async function submitPublic(pool, body, options) {
   if (text(body?.website, 200)) return { received: true };
   const data = fields(body, { requireChild: false });
-  const id = await insert(pool, data, "website");
+  const id = await insert(pool, data, "website", null, await marketing.idForCode(pool, body?.campaign));
   try {
     const [people] = await pool.query("SELECT id FROM users WHERE is_active = TRUE AND role IN (?)", [OFFICE_ROLES]);
     const about = [data.child_name || "A child", data.class_wanted ? `(${data.class_wanted})` : ""].filter(Boolean).join(" ");
@@ -109,20 +114,24 @@ async function list(pool, user, status = null) {
   assertOffice(user);
   const filter = STATUSES.includes(status) ? status : null;
   const [rows] = await pool.query(
-    `SELECT * FROM admission_enquiries ${filter ? "WHERE status = ?" : ""} ORDER BY FIELD(status, 'new', 'contacted', 'visited', 'admitted', 'not_joining'), created_at DESC LIMIT 500`,
+    `${SELECT} ${filter ? "WHERE e.status = ?" : ""} ORDER BY FIELD(e.status, 'new', 'contacted', 'visited', 'admitted', 'not_joining'), e.created_at DESC LIMIT 500`,
     filter ? [filter] : []
   );
   const [counts] = await pool.query("SELECT status, COUNT(*) AS n FROM admission_enquiries GROUP BY status");
+  const [campaigns] = await pool.query("SELECT id, name FROM marketing_campaigns WHERE archived = FALSE ORDER BY name");
   return {
     enquiries: rows.map(view),
     counts: Object.fromEntries(STATUSES.map((name) => [name, Number(counts.find((row) => row.status === name)?.n) || 0])),
     statuses: STATUSES,
     classes: office.CLASSES,
+    campaigns,
   };
 }
 
+const SELECT = "SELECT e.*, c.name AS campaign_name FROM admission_enquiries e LEFT JOIN marketing_campaigns c ON c.id = e.campaign_id";
+
 async function getRow(pool, id) {
-  const [rows] = await pool.query("SELECT * FROM admission_enquiries WHERE id = ? LIMIT 1", [String(id)]);
+  const [rows] = await pool.query(`${SELECT} WHERE e.id = ? LIMIT 1`, [String(id)]);
   if (!rows[0]) throw new NotFoundError("Enquiry not found");
   return rows[0];
 }
@@ -130,7 +139,8 @@ async function getRow(pool, id) {
 // A walk-in or phone enquiry entered by the office.
 async function create(pool, user, body) {
   assertOffice(user);
-  const id = await insert(pool, fields(body, { requireChild: true }), "office", user.id);
+  const campaignId = await marketing.checkedId(pool, body?.campaignId);
+  const id = await insert(pool, fields(body, { requireChild: true }), "office", user.id, campaignId || null);
   return { enquiry: view(await getRow(pool, id)) };
 }
 
@@ -150,10 +160,11 @@ async function update(pool, user, id, body) {
     changes.follow_up = followUp || null;
   }
   if (body?.notes !== undefined) changes.notes = text(body.notes, 2000) || null;
+  if (body?.campaignId !== undefined) changes.campaign_id = await marketing.checkedId(pool, body.campaignId);
   if (body?.details) Object.assign(changes, fields({ ...view(row), ...body.details }, { requireChild: false }));
   if (!Object.keys(changes).length) return { enquiry: view(row) };
   changes.updated_by = user.id;
-  await pool.query(`UPDATE admission_enquiries SET ${Object.keys(changes).map((key) => `${key} = ?`).join(", ")} WHERE id = ?`, [...Object.values(changes), row.id]);
+  await pool.query(`UPDATE admission_enquiries SET ${Object.keys(changes).map((key) => `\`${key}\` = ?`).join(", ")} WHERE id = ?`, [...Object.values(changes), row.id]);
   return { enquiry: view(await getRow(pool, row.id)) };
 }
 
