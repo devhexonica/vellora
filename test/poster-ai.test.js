@@ -69,6 +69,30 @@ test("the design is drawn as a 1080 x 1080 Instagram JPEG with the logo tile top
   assert.ok(topLeft[2] < 120, `top left keeps the design: ${topLeft}`);
 });
 
+test("the server writes the admission tag and year at the top left, clear of the logo, and drops the design's own", async () => {
+  const sharp = require("sharp");
+  const plain = '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080"><rect width="1080" height="1080" fill="#7fb069"/></svg>';
+  const strip = async (jpeg, left, width) => sharp(jpeg).extract({ left, top: 60, width, height: 260 }).greyscale().raw().toBuffer();
+  const without = await posterAi.render(plain);
+  for (const header of [
+    { tag: "ADMISSION OPEN", year: "2027–28", hero: true },
+    { tag: "MID-TERM ADMISSION OPEN", year: "2027–28", hero: true },
+    { tag: "ADMISSION OPEN", year: "2027–28", hero: true, respectful: true },
+  ]) {
+    const withHeader = await posterAi.render(plain, header);
+    const [a, b] = [await strip(without, 60, 400), await strip(withHeader, 60, 400)];
+    const changed = a.reduce((count, value, index) => count + (Math.abs(value - b[index]) > 60 ? 1 : 0), 0);
+    assert.ok(changed > 5000, `${header.tag}: letters drawn (${changed} pixels)`);
+    // Between the header's right edge and the logo tile nothing is written.
+    const [c, d] = [await strip(without, 772, 20), await strip(withHeader, 772, 20)];
+    assert.ok(c.every((value, index) => Math.abs(value - d[index]) < 40), `${header.tag}: clear of the logo`);
+  }
+  const svg = posterAi.cleanSvg('<svg xmlns="http://www.w3.org/2000/svg"><text x="60" y="130">ADMISSION OPEN</text><text><tspan>MID-TERM</tspan><tspan>ADMISSION OPEN</tspan></text><text>2027–28</text><text>Admissions for the April session</text><text>Thank a farmer</text></svg>');
+  assert.doesNotMatch(svg, />ADMISSION OPEN<|2027–28|MID-TERM/);
+  assert.match(svg, /Admissions for the April session/);
+  assert.match(svg, /Thank a farmer/);
+});
+
 test("the admissions year follows the April session, December books the next", () => {
   assert.equal(posterAi.admissionYear("2026-12-22"), "2027–28");
   assert.equal(posterAi.admissionYear("2027-01-01"), "2027–28");
@@ -92,7 +116,7 @@ test("every month's posters carry that month's admission marketing", () => {
   assert.equal(marketingFor("2027-10-10", { admissionTag: "Seats open", marketingLine: "Visit today" }).tag, "SEATS OPEN");
   // A planner row's day out of season still gets the poster date's campaign.
   const request = posterAi.designRequest(posterAi.ideaFor("2027-12-23", "main", 1), { date: "2027-10-23", fullLogo: true });
-  assert.match(request, /Admission tag \(first line\): "MID-TERM ADMISSION OPEN"/);
+  assert.match(request, /The server writes "MID-TERM ADMISSION OPEN" and "2027–28" in the top band/);
   assert.match(request, /Marketing line \(above the footer\): "It is not too late to join this year"/);
   assert.match(request, /Marketing this month: an easy, happy mid-year start/);
 });
@@ -110,8 +134,7 @@ test("the caption carries the admission line, also when the workbook had no calc
 
 test("the request asks for the admission tag, the year, the heading and the second text", () => {
   const request = posterAi.designRequest(posterAi.ideaFor("2027-12-22", "main", 1), { date: "2026-12-22", fullLogo: true });
-  assert.match(request, /Admission tag \(first line\): "ADMISSION OPEN"/);
-  assert.match(request, /Below it: "2027–28"/);
+  assert.match(request, /The server writes "ADMISSION OPEN" and "2027–28" in the top band/);
   assert.match(request, /Main heading: "Numbers can tell stories"/);
   assert.match(request, /Second text/);
   assert.match(request, /Marketing line \(above the footer\): "Book early for April · Mid-term seats also open now"/);
@@ -119,7 +142,7 @@ test("the request asks for the admission tag, the year, the heading and the seco
   const noLogo = posterAi.designRequest(posterAi.ideaFor("2027-12-22", "main", 1), { date: "2026-12-22", fullLogo: false });
   assert.match(noLogo, /Footer: "Vellora English Medium Preschool, Pune · 9762953034"/);
   assert.match(posterAi.SYSTEM_PROMPT, /width="1080" height="1080"/);
-  assert.match(posterAi.SYSTEM_PROMPT, /no board, banner, ribbon, patch, box/);
+  assert.match(posterAi.SYSTEM_PROMPT, /Do not write the admission tag or the year yourself/);
 });
 
 // A pool that keeps marketing_ai_posters rows in memory.

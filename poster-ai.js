@@ -185,16 +185,16 @@ Canvas and drawing:
 Every poster is first of all an admissions advertisement for the school; the day's occasion is the reason people stop and look. Show both: the occasion in the scene, the heading and the second text, and the admission tag, the year and the marketing line, exactly as given.
 
 Layout, top to bottom:
-1. The admission tag you are given (for example "ADMISSION OPEN") is the first line, at the top left, starting near x = 60, y = 140 (baseline). Directly below it, the admissions year (for example "2027–28"). Both very large and bold (about 84 to 110 px for the tag, sized so it ends before x = 780; the year as large or larger), in attractive colours with strong contrast, a soft shadow or outline if needed. A tag too long for one line goes on two (for example "MID-TERM" above "ADMISSION OPEN"), and the year below. They sit directly on the background: no board, banner, ribbon, patch, box, pill, card or any other shape behind them.
-2. The upper-right corner (x from 790 to 1080, y from 0 to 300) is kept for the school logo, which is added after you finish on a white tile with rounded corners. Put no text and no important drawing there; a calm, light part of the background suits it.
-3. The middle and lower part show the occasion, following the composition you are given: a rich, detailed, beautiful illustration of it, with professional lighting, depth, soft gradients, highlights and shadows, so it looks premium and almost real. Add tasteful decorative elements that suit the occasion (for example lights, flowers, stars, confetti, leaves, rangoli patterns).
-4. The main heading in large, creative typography that suits the day (about 64 to 96 px), clearly readable over the scene.
-5. The second text, smaller (about 30 to 40 px), on at most three lines, readable over the background; a quote goes in quotation marks.
-6. The marketing line, just above the footer (about 30 to 36 px, bold, an inviting colour), on the background or on a soft translucent strip.
-7. A slim footer line at the bottom with only the text you are given for it.
+1. The top band (y from 0 to 330) is kept free. After you finish, the server writes the admission tag and the year in its left part (x 60 to 770), in large navy-blue and golden letters with a white outline, and puts the school logo on a white tile in its upper-right corner (x 790 to 1080). Fill the whole band with a calm, light, plain part of the background (sky, soft gradient, gentle texture) so both stand out. Draw nothing else in it: no text, no plants, stalks, grass, flowers, birds, sun, characters, buildings or decorations, and nothing from the scene may reach up into it. Do not write the admission tag or the year yourself.
+2. The middle and lower part (from y = 340) show the occasion, following the composition you are given: a rich, detailed, beautiful illustration of it, with professional lighting, depth, soft gradients, highlights and shadows, so it looks premium and almost real. Add tasteful decorative elements that suit the occasion (for example lights, flowers, stars, confetti, leaves, rangoli patterns).
+3. The main heading in large, creative typography that suits the day (about 64 to 96 px), clearly readable over the scene, starting at y = 360 or lower.
+4. The second text, smaller (about 30 to 40 px), on at most three lines, readable over the background; a quote goes in quotation marks.
+5. The marketing line, just above the footer (about 30 to 36 px, bold, an inviting colour), on the background or on a soft translucent strip.
+6. A slim footer line at the bottom with only the text you are given for it.
+No text may overlap a drawing that makes it hard to read, and no drawing may cross a text: leave clear space around every text.
 
 Quality:
-- Bright, cheerful, child-friendly and premium, like a top advertising poster (on days whose mood is calm and dignified, stay respectful: soft light, muted colours, no party elements). Vibrant colours, strong contrast, excellent readability, a clear hierarchy (admission lines first, then the heading, then the second text, then the marketing line) and plenty of breathing space: do not overcrowd.
+- Bright, cheerful, child-friendly and premium, like a top advertising poster (on days whose mood is calm and dignified, stay respectful: soft light, muted colours, no party elements). Vibrant colours, strong contrast, excellent readability, a clear hierarchy (the heading first, then the second text, then the marketing line) and plenty of breathing space: do not overcrowd.
 - Children and people, if any, are friendly illustrated characters, never scary; respect every religion and tradition accurately.
 - Spell every word exactly as given. Show each piece of text once. Do not add any other text, logos, labels or watermarks.`;
 
@@ -206,8 +206,6 @@ function designRequest(idea, { date = idea.date, fullLogo = Boolean(fullLogoFile
     : `${settings["School name"]}, ${settings.City} · ${settings["Phone / WhatsApp"]}`;
   const guide = enrich(idea);
   const marketing = marketingFor(date, idea);
-  // Hero months (Jan-Mar, Sep-Dec) keep the brief's big tag; the rest a little smaller.
-  const tagSize = guide.respectful || marketing.hero ? null : "about 70 and 80 px";
   const lines = [
     `Design today's Instagram poster for ${settings["School name"]}, ${settings.City}.`,
     "",
@@ -215,28 +213,26 @@ function designRequest(idea, { date = idea.date, fullLogo = Boolean(fullLogoFile
     idea.theme ? `This month's theme: ${idea.theme}` : null,
     `Scene to illustrate: ${idea.visual}`,
     `Art style: ${guide.art}. Draw it as: ${guide.rendering}.`,
-    `Composition (below the admission lines and the logo corner): ${guide.composition}.`,
+    `Composition (below the top band): ${guide.composition}.`,
     `Colours: ${guide.palette}; use the school's ${settings["School colours"]} in small accents where they suit.`,
     `Decorations: ${guide.decorations}.`,
     `Mood and lighting: ${guide.mood}.`,
     "If the scene says what not to show, follow it over the decorations.",
     guide.respectful
-      ? "This is a day of remembrance: show the admission tag and the year smaller (about 54 and 64 px) in calm colours, and the marketing line quietly, so the day itself comes first."
+      ? "This is a day of remembrance: show the marketing line quietly, so the day itself comes first."
       : null,
-    tagSize ? `This month the day leads: show the admission tag and the year a little smaller (${tagSize}), still bold and clearly visible.` : null,
+    `The server writes "${marketing.tag}" and "${marketing.year}" in the top band.`,
     guide.respectful
       ? null
       : `Marketing this month: ${marketing.focus}. Where it fits the day naturally, let the scene or the second text support it (for example happy children learning at the school); never let it push the occasion aside.`,
     "",
-    "Text on the poster, each shown once, exactly as written:",
-    `- Admission tag (first line): "${marketing.tag}"`,
-    `- Below it: "${marketing.year}"`,
+    "Text for you to write, each shown once, exactly as written:",
     `- Main heading: "${idea.headline}"`,
     `- Second text (under the heading, smaller): write ${guide.secondText}.${idea.small ? ` Context: "${idea.small}".` : ""}`,
     `- Marketing line (above the footer): "${marketing.line}"`,
     `- Footer: "${footer}"`,
     devanagari
-      ? `- Write the main heading and the second text in natural, correctly spelled ${idea.language} in Devanagari script (font "Noto Sans Devanagari"), keeping the meaning. The admission tag, the year, the marketing line and the footer stay in English.`
+      ? `- Write the main heading and the second text in natural, correctly spelled ${idea.language} in Devanagari script (font "Noto Sans Devanagari"), keeping the meaning. The marketing line and the footer stay in English.`
       : null,
     "",
     "Reply with the SVG only.",
@@ -302,11 +298,80 @@ function cleanSvg(text) {
     .replace(/<image\b[\s\S]*?(?:\/>|<\/image>)/gi, "")
     .replace(/\s(?:xlink:)?href\s*=\s*("[^"]*"|'[^']*')/gi, (match, value) => (/^["']#/.test(value) ? match : ""))
     .replace(/url\(\s*(['"]?)(?!#)[^)]*\)/gi, "none");
+  // The server writes the admission tag and year itself: drop any the design
+  // wrote too (texts made only of those words), so they are shown once.
+  svg = svg.replace(/<text\b[^>]*>([\s\S]*?)<\/text>/gi, (match, inner) => {
+    const words = inner.replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").trim();
+    return words && HEADER_WORDS.test(words) ? "" : match;
+  });
   return svg;
 }
+const HEADER_WORDS = /^(?:\s*(?:MID-?\s*TERM|MID|TERM|ADMISSIONS?|OPEN|NOW|20\d\d\s*[–—-]\s*\d{2,4})\s*[!:·.,-]*)+$/i;
 
-// The SVG as the finished JPEG, with the school logo in its circle.
-async function render(svg) {
+// The admission tag and the year, drawn by the server at the top left so they
+// always fit before the logo tile and nothing covers them: navy and golden
+// letters with a white outline and a soft shadow, readable on any background.
+// A long tag goes on two lines. Calm colours and smaller letters on days of
+// remembrance; a little smaller in months where the day leads.
+const HEADER = { left: 60, top: 64, right: 760, bottom: 318 };
+const textWidths = new Map();
+async function textWidth(text, size) {
+  const key = `${text}|${size}`;
+  if (!textWidths.has(key)) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(size * text.length * 0.9) + 40}" height="${Math.ceil(size * 1.6)}">` +
+      `<text x="20" y="${Math.round(size * 1.2)}" font-family="Fredoka" font-weight="600" font-size="${size}" fill="#000">${escapeXml(text)}</text></svg>`;
+    const { info } = await sharp(Buffer.from(svg)).trim().toBuffer({ resolveWithObject: true });
+    textWidths.set(key, info.width);
+  }
+  return textWidths.get(key);
+}
+const escapeXml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+async function headerLayer({ tag, year, hero = true, respectful = false }) {
+  const room = HEADER.right - HEADER.left;
+  const most = respectful ? 60 : hero ? 104 : 84;
+  // One line if it fits at a good size, else the most balanced two lines.
+  let lines = [tag];
+  const words = tag.split(/\s+/);
+  if (words.length > 1 && (await textWidth(tag, 100)) * 0.8 > room) {
+    let best = null;
+    for (let cut = 1; cut < words.length; cut += 1) {
+      const pair = [words.slice(0, cut).join(" "), words.slice(cut).join(" ")];
+      const widest = Math.max(await textWidth(pair[0], 100), await textWidth(pair[1], 100));
+      if (!best || widest < best.widest) best = { pair, widest };
+    }
+    lines = best.pair;
+  }
+  const widest = Math.max(...(await Promise.all(lines.map((line) => textWidth(line, 100)))));
+  let size = Math.min(most, Math.floor((100 * room) / widest));
+  let yearSize = Math.min(Math.round(size * (lines.length > 1 ? 1 : 1.15)), Math.floor((100 * room) / (await textWidth(year, 100))));
+  // Keep everything inside the band: cap height ~0.72, line gap ~1.0.
+  const height = () => size * 0.74 + (lines.length - 1) * size * 1.02 + yearSize * 1.04;
+  const fit = (HEADER.bottom - HEADER.top) / height();
+  if (fit < 1) { size = Math.floor(size * fit); yearSize = Math.floor(yearSize * fit); }
+  const [tagFill, yearFill] = respectful ? ["#3a4766", "#6b778f"] : ["url(#tag)", "url(#year)"];
+  let y = HEADER.top + size * 0.74;
+  const texts = lines.map((line, index) => {
+    const at = y + index * size * 1.02;
+    return `<text x="${HEADER.left}" y="${Math.round(at)}" font-size="${size}" fill="${tagFill}" stroke-width="${Math.max(4, Math.round(size * 0.09))}">${escapeXml(line)}</text>`;
+  });
+  y += (lines.length - 1) * size * 1.02 + yearSize * 1.04;
+  texts.push(`<text x="${HEADER.left}" y="${Math.round(y)}" font-size="${yearSize}" fill="${yearFill}" stroke-width="${Math.max(4, Math.round(yearSize * 0.09))}">${escapeXml(year)}</text>`);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEADER.bottom + 30}">` +
+    `<defs><linearGradient id="tag" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b3f9e"/><stop offset="1" stop-color="#16205c"/></linearGradient>` +
+    `<linearGradient id="year" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc928"/><stop offset="1" stop-color="#e8890c"/></linearGradient>` +
+    `<filter id="shade" x="-10%" y="-20%" width="120%" height="150%"><feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#1e1b3a" flood-opacity="${respectful ? 0.15 : 0.3}"/></filter>` +
+    `<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="38"/></filter></defs>` +
+    // A soft, edgeless light behind the letters (not a box), so anything the
+    // design drew there fades back.
+    `<ellipse cx="${HEADER.left + room * 0.46}" cy="${Math.round((HEADER.top + y) / 2)}" rx="${Math.round(room * 0.6)}" ry="${Math.round((y - HEADER.top) * 0.75)}" fill="#ffffff" opacity="0.62" filter="url(#glow)"/>` +
+    `<g font-family="Fredoka" font-weight="600" stroke="#ffffff" stroke-linejoin="round" paint-order="stroke" filter="url(#shade)">${texts.join("")}</g></svg>`;
+  return { input: await sharp(Buffer.from(svg)).png().toBuffer(), left: 0, top: 0 };
+}
+
+// The SVG as the finished JPEG, with the admission tag and year (header:
+// { tag, year, hero, respectful }) and the school logo on top.
+async function render(svg, header = null) {
   let base;
   try {
     base = await sharp(Buffer.from(svg), { limitInputPixels: 40_000_000 })
@@ -318,7 +383,7 @@ async function render(svg) {
     throw new DesignError("The design could not be drawn. Press Try again.");
   }
   return sharp(base)
-    .composite(await logoLayers())
+    .composite([...(header ? [await headerLayer(header)] : []), ...(await logoLayers())])
     .jpeg({ quality: 90, mozjpeg: true })
     .toBuffer();
 }
@@ -414,7 +479,8 @@ async function start(pool, { date, slot, option, premium = false, userId = null 
 async function design(pool, row, idea, ask = askClaude, options = {}) {
   try {
     const result = await ask(idea, options);
-    const jpeg = await render(result.svg);
+    const marketing = marketingFor(options.date || idea.date, idea);
+    const jpeg = await render(result.svg, { ...marketing, respectful: enrich(idea).respectful });
     await writeFile(imagePath(row.id), jpeg);
     await pool.query(
       "UPDATE marketing_ai_posters SET status = 'ready', error = NULL, model = ?, input_tokens = ?, output_tokens = ? WHERE id = ?",

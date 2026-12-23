@@ -58,7 +58,7 @@ def final_prompt(r, col):
     return (
         '="Create a vibrant, eye-catching Instagram square poster ("&PosterSize&") for "&SchoolName&", a preschool in "&SchoolCity&". It is an admissions advertisement for the school that also celebrates the day."'
         '&" Use the attached school logo exactly as supplied (do not redraw, distort or change its mascot, colours, lettering or proportions), placed prominently in the upper-right corner."'
-        f'&" First line at the top left: """&{TAG}&""" (on two lines if it is long); directly below it: """&{YEAR}&""". Both large, bold and attractive, placed directly on the background with no board, banner, ribbon, patch, box or container behind them."'
+        f'&" First line at the top left: """&{TAG}&""" (on two lines if it is long); directly below it: """&{YEAR}&""". Both large, bold and attractive, placed directly on the background with no board, banner, ribbon, patch, box or container behind them. They must end well before the logo (never under or touching it), and no plant, object or decoration may overlap any text: keep the area around every text clear."'
         f'&IF(ISNUMBER(SEARCH("dignified",{T}))," As this is a day of remembrance, show the admission tag, the year and the marketing line smaller and in calm colours.","")'
         f'&" Occasion: "&{G}&". Main heading: """&{H}&""". Under it, smaller: "&{U}&IF({K}="",""," (context: "&{K}&")")&"."'
         f'&" Just above the footer, an inviting marketing line: """&{LINE}&"""."'
