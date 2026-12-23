@@ -69,20 +69,52 @@ test("the design is drawn as a 1080 x 1080 Instagram JPEG with the logo tile top
   assert.ok(topLeft[2] < 120, `top left keeps the design: ${topLeft}`);
 });
 
-test("the admissions year runs from August", () => {
+test("the admissions year follows the April session, December books the next", () => {
   assert.equal(posterAi.admissionYear("2026-12-22"), "2027–28");
-  assert.equal(posterAi.admissionYear("2027-03-01"), "2027–28");
-  assert.equal(posterAi.admissionYear("2027-07-31"), "2027–28");
-  assert.equal(posterAi.admissionYear("2027-08-01"), "2028–29");
-  assert.equal(posterAi.admissionYear("2099-09-01"), "2100–01");
+  assert.equal(posterAi.admissionYear("2027-01-01"), "2027–28");
+  assert.equal(posterAi.admissionYear("2027-03-31"), "2027–28");
+  assert.equal(posterAi.admissionYear("2027-10-15"), "2027–28");
+  assert.equal(posterAi.admissionYear("2027-11-30"), "2027–28");
+  assert.equal(posterAi.admissionYear("2027-12-01"), "2028–29");
+  assert.equal(posterAi.admissionYear("2099-12-01"), "2100–01");
 });
 
-test("the request asks for ADMISSION OPEN, the year, the greeting and a quote", () => {
+test("every month's posters carry that month's admission marketing", () => {
+  const { marketingFor } = require("../poster-guide");
+  for (let month = 1; month <= 12; month += 1) {
+    const plan = marketingFor(`2027-${String(month).padStart(2, "0")}-10`);
+    assert.match(plan.tag, /ADMISSION/, `month ${month}`);
+    assert.ok(plan.line && plan.focus, `month ${month}`);
+  }
+  assert.equal(marketingFor("2027-01-10").tag, "ADMISSION OPEN");
+  assert.equal(marketingFor("2027-10-10").tag, "MID-TERM ADMISSION OPEN");
+  assert.match(marketingFor("2027-12-10").line, /Book early for April/);
+  assert.equal(marketingFor("2027-10-10", { admissionTag: "Seats open", marketingLine: "Visit today" }).tag, "SEATS OPEN");
+  // A planner row's day out of season still gets the poster date's campaign.
+  const request = posterAi.designRequest(posterAi.ideaFor("2027-12-23", "main", 1), { date: "2027-10-23", fullLogo: true });
+  assert.match(request, /Admission tag \(first line\): "MID-TERM ADMISSION OPEN"/);
+  assert.match(request, /Marketing line \(above the footer\): "It is not too late to join this year"/);
+  assert.match(request, /Marketing this month: an easy, happy mid-year start/);
+});
+
+test("the caption carries the admission line, also when the workbook had no calculated captions", () => {
+  const idea = { ...posterAi.ideaFor("2027-12-22", "main", 1) };
+  const caption = posterAi.captionFor({ ...idea, caption: "" }, "2027-01-05");
+  assert.match(caption, /ADMISSION OPEN 2027–28: Admissions for the April session/);
+  assert.match(caption, /Call or WhatsApp: 9762953034/);
+  assert.ok(caption.startsWith(idea.headline));
+  const cached = posterAi.captionFor({ ...idea, caption: "Hello" }, "2027-10-05");
+  assert.equal(cached, "Hello\nMID-TERM ADMISSION OPEN 2027–28: It is not too late to join this year");
+  assert.equal(posterAi.captionFor({ ...idea, caption: "Hello\nADMISSION OPEN 2027–28" }, "2027-01-05"), "Hello\nADMISSION OPEN 2027–28");
+});
+
+test("the request asks for the admission tag, the year, the heading and the second text", () => {
   const request = posterAi.designRequest(posterAi.ideaFor("2027-12-22", "main", 1), { date: "2026-12-22", fullLogo: true });
-  assert.match(request, /First line: "ADMISSION OPEN"/);
+  assert.match(request, /Admission tag \(first line\): "ADMISSION OPEN"/);
   assert.match(request, /Below it: "2027–28"/);
-  assert.match(request, /Main heading \(the greeting\): "Numbers can tell stories"/);
-  assert.match(request, /quote/);
+  assert.match(request, /Main heading: "Numbers can tell stories"/);
+  assert.match(request, /Second text/);
+  assert.match(request, /Marketing line \(above the footer\): "Book early for April · Mid-term seats also open now"/);
   assert.match(request, /Footer: "Call \/ WhatsApp 9762953034"/);
   const noLogo = posterAi.designRequest(posterAi.ideaFor("2027-12-22", "main", 1), { date: "2026-12-22", fullLogo: false });
   assert.match(noLogo, /Footer: "Vellora English Medium Preschool, Pune · 9762953034"/);

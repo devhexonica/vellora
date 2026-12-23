@@ -17,6 +17,7 @@ const path = require("node:path");
 const zlib = require("node:zlib");
 const sharp = require("sharp");
 const { ValidationError } = require("./students");
+const { enrich, marketingFor } = require("./poster-guide");
 
 const TIME_ZONE = "Asia/Kolkata";
 const JOB = "ai-poster";
@@ -132,12 +133,36 @@ const fillSchool = (value) => {
     .replace(/\[PHONE[^\]]*\]/g, settings["Phone / WhatsApp"]);
 };
 
-// The admissions year advertised on a poster: from August, next year's
-// (December 2026 → "2027–28"; March 2027 → "2027–28"; September 2027 → "2028–29").
+// The admissions year advertised on a poster, from the month's marketing plan
+// (sessions start in April): January to November advertise this year's session
+// (March 2027 → "2027–28", October 2027 mid-term → "2027–28"), December books
+// next April's (December 2026 → "2027–28").
 function admissionYear(date) {
-  const [year, month] = String(date).split("-").map(Number);
-  const start = month >= 8 ? year + 1 : year;
-  return `${start}–${String((start + 1) % 100).padStart(2, "0")}`;
+  return marketingFor(date).year;
+}
+
+// The post text for WhatsApp and Instagram: the planner's caption (or, when
+// the workbook was saved without calculated formulas, the same text built
+// here), always carrying the month's admission tag, year and marketing line.
+function captionFor(idea, date = idea.date) {
+  const { settings } = planner();
+  const marketing = marketingFor(date, idea);
+  const pitch = `${marketing.tag} ${marketing.year}: ${marketing.line}`;
+  let caption = fillSchool(idea.caption).trim();
+  if (!caption) {
+    caption = [
+      idea.headline,
+      idea.small,
+      pitch,
+      idea.extra ? "Warm wishes to every family." : "Visit us and see the school with your child.",
+      `${settings["School name"]}, ${settings.City}`,
+      `Classes: ${settings["Classes offered"]}`,
+      `Call or WhatsApp: ${settings["Phone / WhatsApp"]}`,
+    ].filter(Boolean).join("\n");
+  } else if (!caption.toUpperCase().includes(marketing.tag)) {
+    caption += `\n${pitch}`;
+  }
+  return caption;
 }
 
 function ideaFor(date, slot, option) {
@@ -157,16 +182,19 @@ Canvas and drawing:
 - Safe margins: every letter stays inside x 60 to 1020 and y 60 to 1020.
 - Draw everything with vector shapes: paths, circles, rects, polygons, gradients, patterns and filters. No <image>, no external links or files, no scripts, no <foreignObject>, no CSS @import or url() other than url(#id) for your own gradients, patterns, clip paths and filters.
 
+Every poster is first of all an admissions advertisement for the school; the day's occasion is the reason people stop and look. Show both: the occasion in the scene, the heading and the second text, and the admission tag, the year and the marketing line, exactly as given.
+
 Layout, top to bottom:
-1. "ADMISSION OPEN" is the first line, at the top left, starting near x = 60, y = 140 (baseline). Directly below it, the admissions year (for example "2027–28"). Both very large and bold (about 84 to 110 px for "ADMISSION OPEN", sized so it ends before x = 780; the year as large or larger), in attractive colours with strong contrast, a soft shadow or outline if needed. They sit directly on the background: no board, banner, ribbon, patch, box, pill, card or any other shape behind them.
+1. The admission tag you are given (for example "ADMISSION OPEN") is the first line, at the top left, starting near x = 60, y = 140 (baseline). Directly below it, the admissions year (for example "2027–28"). Both very large and bold (about 84 to 110 px for the tag, sized so it ends before x = 780; the year as large or larger), in attractive colours with strong contrast, a soft shadow or outline if needed. A tag too long for one line goes on two (for example "MID-TERM" above "ADMISSION OPEN"), and the year below. They sit directly on the background: no board, banner, ribbon, patch, box, pill, card or any other shape behind them.
 2. The upper-right corner (x from 790 to 1080, y from 0 to 300) is kept for the school logo, which is added after you finish on a white tile with rounded corners. Put no text and no important drawing there; a calm, light part of the background suits it.
-3. The middle and lower part show the occasion: a rich, detailed, beautiful illustration of it, with professional lighting, depth, soft gradients, highlights and shadows, so it looks premium and almost real. Add tasteful decorative elements that suit the occasion (for example lights, flowers, stars, confetti, leaves, rangoli patterns).
-4. The main heading (the greeting) in large, creative, festive typography (about 64 to 96 px), clearly readable over the scene.
-5. The quote, in quotation marks, smaller (about 30 to 40 px), on at most three lines, readable over the background.
-6. A slim footer line at the bottom with only the text you are given for it.
+3. The middle and lower part show the occasion, following the composition you are given: a rich, detailed, beautiful illustration of it, with professional lighting, depth, soft gradients, highlights and shadows, so it looks premium and almost real. Add tasteful decorative elements that suit the occasion (for example lights, flowers, stars, confetti, leaves, rangoli patterns).
+4. The main heading in large, creative typography that suits the day (about 64 to 96 px), clearly readable over the scene.
+5. The second text, smaller (about 30 to 40 px), on at most three lines, readable over the background; a quote goes in quotation marks.
+6. The marketing line, just above the footer (about 30 to 36 px, bold, an inviting colour), on the background or on a soft translucent strip.
+7. A slim footer line at the bottom with only the text you are given for it.
 
 Quality:
-- Bright, cheerful, child-friendly and premium, like a top advertising poster. Vibrant colours, strong contrast, excellent readability, a clear hierarchy (admission lines first, then the heading, then the quote) and plenty of breathing space: do not overcrowd.
+- Bright, cheerful, child-friendly and premium, like a top advertising poster (on days whose mood is calm and dignified, stay respectful: soft light, muted colours, no party elements). Vibrant colours, strong contrast, excellent readability, a clear hierarchy (admission lines first, then the heading, then the second text, then the marketing line) and plenty of breathing space: do not overcrowd.
 - Children and people, if any, are friendly illustrated characters, never scary; respect every religion and tradition accurately.
 - Spell every word exactly as given. Show each piece of text once. Do not add any other text, logos, labels or watermarks.`;
 
@@ -176,25 +204,39 @@ function designRequest(idea, { date = idea.date, fullLogo = Boolean(fullLogoFile
   const footer = fullLogo
     ? `Call / WhatsApp ${settings["Phone / WhatsApp"]}`
     : `${settings["School name"]}, ${settings.City} · ${settings["Phone / WhatsApp"]}`;
+  const guide = enrich(idea);
+  const marketing = marketingFor(date, idea);
+  // Hero months (Jan-Mar, Sep-Dec) keep the brief's big tag; the rest a little smaller.
+  const tagSize = guide.respectful || marketing.hero ? null : "about 70 and 80 px";
   const lines = [
     `Design today's Instagram poster for ${settings["School name"]}, ${settings.City}.`,
     "",
     `Occasion: ${idea.occasion}${idea.category ? ` (${idea.category})` : ""}`,
     idea.theme ? `This month's theme: ${idea.theme}` : null,
     `Scene to illustrate: ${idea.visual}`,
-    `Art style: ${idea.style}`,
-    `Brand colours to use in the accents where they suit: ${settings["School colours"]}.`,
+    `Art style: ${guide.art}. Draw it as: ${guide.rendering}.`,
+    `Composition (below the admission lines and the logo corner): ${guide.composition}.`,
+    `Colours: ${guide.palette}; use the school's ${settings["School colours"]} in small accents where they suit.`,
+    `Decorations: ${guide.decorations}.`,
+    `Mood and lighting: ${guide.mood}.`,
+    "If the scene says what not to show, follow it over the decorations.",
+    guide.respectful
+      ? "This is a day of remembrance: show the admission tag and the year smaller (about 54 and 64 px) in calm colours, and the marketing line quietly, so the day itself comes first."
+      : null,
+    tagSize ? `This month the day leads: show the admission tag and the year a little smaller (${tagSize}), still bold and clearly visible.` : null,
+    guide.respectful
+      ? null
+      : `Marketing this month: ${marketing.focus}. Where it fits the day naturally, let the scene or the second text support it (for example happy children learning at the school); never let it push the occasion aside.`,
     "",
     "Text on the poster, each shown once, exactly as written:",
-    "- First line: \"ADMISSION OPEN\"",
-    `- Below it: "${admissionYear(date)}"`,
-    `- Main heading (the greeting): "${idea.headline}"`,
-    idea.small
-      ? `- The quote: write one short, meaningful, emotionally engaging quote about ${idea.occasion} for parents of young children (8 to 16 words, original, not attributed to anyone), in the spirit of: "${idea.small}"`
-      : `- The quote: write one short, meaningful, emotionally engaging quote about ${idea.occasion} for parents of young children (8 to 16 words, original, not attributed to anyone).`,
+    `- Admission tag (first line): "${marketing.tag}"`,
+    `- Below it: "${marketing.year}"`,
+    `- Main heading: "${idea.headline}"`,
+    `- Second text (under the heading, smaller): write ${guide.secondText}.${idea.small ? ` Context: "${idea.small}".` : ""}`,
+    `- Marketing line (above the footer): "${marketing.line}"`,
     `- Footer: "${footer}"`,
     devanagari
-      ? `- Write the main heading and the quote in natural, correctly spelled ${idea.language} in Devanagari script (font "Noto Sans Devanagari"), keeping the meaning. "ADMISSION OPEN", the year and the footer stay in English.`
+      ? `- Write the main heading and the second text in natural, correctly spelled ${idea.language} in Devanagari script (font "Noto Sans Devanagari"), keeping the meaning. The admission tag, the year, the marketing line and the footer stay in English.`
       : null,
     "",
     "Reply with the SVG only.",
@@ -360,7 +402,7 @@ async function start(pool, { date, slot, option, premium = false, userId = null 
      VALUES (?, ?, ?, ?, ?, 'working', ?, ?, ?, ?, NOW(3))
      ON DUPLICATE KEY UPDATE status = 'working', error = NULL, premium = VALUES(premium), headline = VALUES(headline),
        occasion = VALUES(occasion), caption = VALUES(caption), requested_by = VALUES(requested_by), picked_at = NOW(3), updated_at = NOW()`,
-    [id, date, slot, option, Boolean(premium), idea.headline.slice(0, 240), idea.occasion.slice(0, 240), fillSchool(idea.caption), userId]
+    [id, date, slot, option, Boolean(premium), idea.headline.slice(0, 240), idea.occasion.slice(0, 240), captionFor(idea, date), userId]
   );
   const [rows] = await pool.query("SELECT * FROM marketing_ai_posters WHERE poster_date = ? AND slot = ? AND option_no = ?", [date, slot, option]);
   const row = rows[0];
@@ -538,6 +580,7 @@ module.exports = {
   ideasFor,
   ideaFor,
   fillSchool,
+  captionFor,
   designRequest,
   admissionYear,
   buildRequest,

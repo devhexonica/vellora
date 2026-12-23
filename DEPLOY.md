@@ -427,10 +427,22 @@ pm2 restart vellora --update-env
   app designs the next of the day's 10 ideas.
 - **Files.** Posters are kept in `UPLOADS_DIR/marketing/daily` (backed up with
   the other uploads).
-- **Layout.** Instagram square (1080 × 1080): "ADMISSION OPEN" and the
-  admissions year at the top left (next year's from August), the school logo
-  on a white tile in the upper-right corner, then the day's greeting, an
-  original quote and the phone number. The logo is used exactly as supplied:
+- **Layout.** Instagram square (1080 × 1080): the month's admission tag and
+  the admissions year at the top left, the school logo on a white tile in the
+  upper-right corner, then the day's heading, a second text (a quote, tip or
+  riddle), the month's marketing line and the phone number.
+- **Monthly marketing.** Every poster is an admissions advert as well as the
+  day's post. `MARKETING` in `poster-guide.js` sets, per month, the tag
+  ("ADMISSION OPEN" Jan–Aug and Dec, "MID-TERM ADMISSION OPEN" Oct–Nov,
+  "MID-TERM ADMISSION" in Sep), the line above the footer and in the caption,
+  and the selling point. The year is the session starting (Jan–Mar) or under
+  way (Apr–Nov) in that year's April; December books next April's. The design
+  details for each idea (layout, drawing, colours, decorations, mood, second
+  text) also live in `poster-guide.js`. To see or change them row by row, run
+  `python scripts/export-upgraded-planner.py Planner.xlsx Planner_upgraded.xlsx`,
+  edit the new columns, open and save it in Excel, then convert it with
+  `scripts/poster-planner-to-json.py` as usual; a value typed there wins. The
+  logo is used exactly as supplied:
   put the full logo (elephant and VELLORA lettering, PNG, at least 600 px)
   at `assets/poster-logo.png`, or name another file with `POSTER_LOGO_FILE`.
   Without it the elephant mascot is used and the school name goes in the
