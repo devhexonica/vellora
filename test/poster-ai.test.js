@@ -55,13 +55,39 @@ test("the SVG from Claude is cut out of the reply and made safe", () => {
   assert.throws(() => posterAi.cleanSvg('<svg><!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/passwd">]></svg>'), /could not be used/);
 });
 
-test("the design is drawn as a 1080 x 1350 JPEG", async () => {
-  const jpeg = await posterAi.render('<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350"><rect width="1080" height="1350" fill="#123456"/><circle cx="110" cy="110" r="74" fill="#fff"/></svg>');
+test("the design is drawn as a 1080 x 1080 Instagram JPEG with the logo tile top right", async () => {
+  const jpeg = await posterAi.render('<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080"><rect width="1080" height="1080" fill="#123456"/></svg>');
   const sharp = require("sharp");
   const meta = await sharp(jpeg).metadata();
   assert.equal(meta.format, "jpeg");
   assert.equal(meta.width, 1080);
-  assert.equal(meta.height, 1350);
+  assert.equal(meta.height, 1080);
+  const pixel = async (left, top) => [...(await sharp(jpeg).extract({ left, top, width: 1, height: 1 }).raw().toBuffer())];
+  const tileEdge = await pixel(1080 - 40 - 118, 46);
+  assert.ok(tileEdge.every((value) => value > 240), `white tile top right: ${tileEdge}`);
+  const topLeft = await pixel(60, 60);
+  assert.ok(topLeft[2] < 120, `top left keeps the design: ${topLeft}`);
+});
+
+test("the admissions year runs from August", () => {
+  assert.equal(posterAi.admissionYear("2026-12-22"), "2027–28");
+  assert.equal(posterAi.admissionYear("2027-03-01"), "2027–28");
+  assert.equal(posterAi.admissionYear("2027-07-31"), "2027–28");
+  assert.equal(posterAi.admissionYear("2027-08-01"), "2028–29");
+  assert.equal(posterAi.admissionYear("2099-09-01"), "2100–01");
+});
+
+test("the request asks for ADMISSION OPEN, the year, the greeting and a quote", () => {
+  const request = posterAi.designRequest(posterAi.ideaFor("2027-12-22", "main", 1), { date: "2026-12-22", fullLogo: true });
+  assert.match(request, /First line: "ADMISSION OPEN"/);
+  assert.match(request, /Below it: "2027–28"/);
+  assert.match(request, /Main heading \(the greeting\): "Numbers can tell stories"/);
+  assert.match(request, /quote/);
+  assert.match(request, /Footer: "Call \/ WhatsApp 9762953034"/);
+  const noLogo = posterAi.designRequest(posterAi.ideaFor("2027-12-22", "main", 1), { date: "2026-12-22", fullLogo: false });
+  assert.match(noLogo, /Footer: "Vellora English Medium Preschool, Pune · 9762953034"/);
+  assert.match(posterAi.SYSTEM_PROMPT, /width="1080" height="1080"/);
+  assert.match(posterAi.SYSTEM_PROMPT, /no board, banner, ribbon, patch, box/);
 });
 
 // A pool that keeps marketing_ai_posters rows in memory.

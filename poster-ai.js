@@ -22,13 +22,24 @@ const TIME_ZONE = "Asia/Kolkata";
 const JOB = "ai-poster";
 const FROM_HOUR = 6;
 const UNTIL_HOUR = 22;
+// Instagram square post.
 const WIDTH = 1080;
-const HEIGHT = 1350;
+const HEIGHT = 1080;
 const STALE_MS = 15 * 60_000;
 const SLOTS = ["main", "extra"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const LOGO_FILE = path.join(__dirname, "assets", "vellora-elephant-logo.png");
+// The full school logo (elephant and VELLORA lettering), put on every poster
+// exactly as it is. Until assets/poster-logo.png is added (or POSTER_LOGO_FILE
+// names another file), the elephant mascot is used and the school name is
+// written in the footer.
+const MASCOT_FILE = path.join(__dirname, "assets", "vellora-elephant-logo.png");
+const fullLogoFile = () => {
+  const file = process.env.POSTER_LOGO_FILE || path.join(__dirname, "assets", "poster-logo.png");
+  return fs.existsSync(file) ? file : null;
+};
+// The logo sits on a white tile in the upper-right corner.
+const LOGO_TILE = { size: 236, right: 40, top: 40, padding: 16 };
 const PLANNER_FILE = path.join(__dirname, "data", "poster-planner.json.gz");
 
 // Where the school's details in the planner still say "[CITY]" and so on.
@@ -121,6 +132,14 @@ const fillSchool = (value) => {
     .replace(/\[PHONE[^\]]*\]/g, settings["Phone / WhatsApp"]);
 };
 
+// The admissions year advertised on a poster: from August, next year's
+// (December 2026 → "2027–28"; March 2027 → "2027–28"; September 2027 → "2028–29").
+function admissionYear(date) {
+  const [year, month] = String(date).split("-").map(Number);
+  const start = month >= 8 ? year + 1 : year;
+  return `${start}–${String((start + 1) % 100).padStart(2, "0")}`;
+}
+
 function ideaFor(date, slot, option) {
   const ideas = ideasFor(date, slot);
   return ideas.find((idea) => idea.option === option) || null;
@@ -129,36 +148,53 @@ function ideaFor(date, slot, option) {
 // ---------------------------------------------------------------------------
 // Asking Claude for the design.
 
-const SYSTEM_PROMPT = `You are the poster designer for an Indian preschool. You design one finished social-media poster at a time and reply with the poster as a single SVG document, nothing else: no explanation and no code fence. The SVG is turned into a JPEG by librsvg, so:
+const SYSTEM_PROMPT = `You are an experienced social-media graphic designer making Instagram posts for an Indian preschool. You design one finished square poster at a time and reply with it as a single SVG document, nothing else: no explanation and no code fence. The SVG is turned into a JPEG by librsvg.
 
-- Root element: <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">. Fill the whole canvas, edge to edge.
-- Use only these fonts, by these exact family names: "Fredoka" (weight 600, rounded and friendly, for headlines in English), "Noto Sans" (weights 400, 600, 700, for other English text) and "Noto Sans Devanagari" (weights 600 and 700, for any Marathi or Hindi text). No other fonts.
-- SVG does not wrap text. Break every text into lines yourself with <tspan x=".." dy=".."> and keep every line inside the canvas with at least 60 px to spare on each side. As a guide, a line of Fredoka is about 0.55 times the font size per character, Noto Sans about 0.56, and Devanagari about 0.62. Headlines should be large (about 80 to 120 px) and easy to read from a phone screen.
-- Draw everything with vector shapes: paths, circles, rects, polygons, gradients and simple patterns. No <image>, no external links or files, no scripts, no <foreignObject>, no CSS @import or url() other than url(#id) for your own gradients, patterns, clip paths and filters.
-- Translate each requested art style into a clean, well-made vector illustration with the same mood, colours and composition (for "photorealistic" or "3D", use soft gradients, light and shadow). Illustrations should be clear, charming and appropriate for families: friendly simple characters, no realistic faces, nothing scary, no religious mistakes.
-- The school logo is added after you finish: draw a plain white circle centred at (110, 110) with radius 74, with nothing inside or on top of it, and keep the area just around it calm. Write the school name to the right of it, starting at x = 205, on one or two lines, vertically centred near y = 110.
-- Put the phone number in a slim footer at the bottom.
-- Spell every word correctly. Show each piece of text once. Strong contrast between text and background. Do not add any text, logos or watermarks other than what you are asked for.`;
+Canvas and drawing:
+- Root element: <svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080" viewBox="0 0 1080 1080">. Fill the whole canvas with a beautiful background, edge to edge.
+- Use only these fonts, by these exact family names: "Fredoka" (weight 600, rounded and bold, for English headings), "Noto Sans" (weights 400, 600, 700, for other English text) and "Noto Sans Devanagari" (weights 600 and 700, for any Marathi or Hindi text). No other fonts.
+- SVG does not wrap text. Break every text into lines yourself with <tspan x=".." dy="..">. As a guide, a line of Fredoka is about 0.55 times the font size per character, Noto Sans about 0.56, and Devanagari about 0.62.
+- Safe margins: every letter stays inside x 60 to 1020 and y 60 to 1020.
+- Draw everything with vector shapes: paths, circles, rects, polygons, gradients, patterns and filters. No <image>, no external links or files, no scripts, no <foreignObject>, no CSS @import or url() other than url(#id) for your own gradients, patterns, clip paths and filters.
 
-function designRequest(idea) {
+Layout, top to bottom:
+1. "ADMISSION OPEN" is the first line, at the top left, starting near x = 60, y = 140 (baseline). Directly below it, the admissions year (for example "2027–28"). Both very large and bold (about 84 to 110 px for "ADMISSION OPEN", sized so it ends before x = 780; the year as large or larger), in attractive colours with strong contrast, a soft shadow or outline if needed. They sit directly on the background: no board, banner, ribbon, patch, box, pill, card or any other shape behind them.
+2. The upper-right corner (x from 790 to 1080, y from 0 to 300) is kept for the school logo, which is added after you finish on a white tile with rounded corners. Put no text and no important drawing there; a calm, light part of the background suits it.
+3. The middle and lower part show the occasion: a rich, detailed, beautiful illustration of it, with professional lighting, depth, soft gradients, highlights and shadows, so it looks premium and almost real. Add tasteful decorative elements that suit the occasion (for example lights, flowers, stars, confetti, leaves, rangoli patterns).
+4. The main heading (the greeting) in large, creative, festive typography (about 64 to 96 px), clearly readable over the scene.
+5. The quote, in quotation marks, smaller (about 30 to 40 px), on at most three lines, readable over the background.
+6. A slim footer line at the bottom with only the text you are given for it.
+
+Quality:
+- Bright, cheerful, child-friendly and premium, like a top advertising poster. Vibrant colours, strong contrast, excellent readability, a clear hierarchy (admission lines first, then the heading, then the quote) and plenty of breathing space: do not overcrowd.
+- Children and people, if any, are friendly illustrated characters, never scary; respect every religion and tradition accurately.
+- Spell every word exactly as given. Show each piece of text once. Do not add any other text, logos, labels or watermarks.`;
+
+function designRequest(idea, { date = idea.date, fullLogo = Boolean(fullLogoFile()) } = {}) {
   const { settings } = planner();
   const devanagari = /marathi|hindi/i.test(idea.language);
+  const footer = fullLogo
+    ? `Call / WhatsApp ${settings["Phone / WhatsApp"]}`
+    : `${settings["School name"]}, ${settings.City} · ${settings["Phone / WhatsApp"]}`;
   const lines = [
-    `Design today's poster for ${settings["School name"]}, ${settings.City}.`,
+    `Design today's Instagram poster for ${settings["School name"]}, ${settings.City}.`,
     "",
-    `Occasion or topic: ${idea.occasion}${idea.category ? ` (${idea.category})` : ""}`,
+    `Occasion: ${idea.occasion}${idea.category ? ` (${idea.category})` : ""}`,
     idea.theme ? `This month's theme: ${idea.theme}` : null,
-    `Main scene: ${idea.visual}`,
-    `Art style and layout: ${idea.style}`,
-    `Colours: ${settings["School colours"]} for the header, footer and accents; the scene keeps its natural colours.`,
+    `Scene to illustrate: ${idea.visual}`,
+    `Art style: ${idea.style}`,
+    `Brand colours to use in the accents where they suit: ${settings["School colours"]}.`,
     "",
-    "Text on the poster, each shown once:",
-    `- Headline (large, bold): "${idea.headline}"`,
-    idea.small ? `- A smaller line near the headline: "${idea.small}"` : null,
-    `- School name beside the logo circle: "${settings["School name"]}"`,
-    `- Footer: "${settings["Phone / WhatsApp"]}"`,
+    "Text on the poster, each shown once, exactly as written:",
+    "- First line: \"ADMISSION OPEN\"",
+    `- Below it: "${admissionYear(date)}"`,
+    `- Main heading (the greeting): "${idea.headline}"`,
+    idea.small
+      ? `- The quote: write one short, meaningful, emotionally engaging quote about ${idea.occasion} for parents of young children (8 to 16 words, original, not attributed to anyone), in the spirit of: "${idea.small}"`
+      : `- The quote: write one short, meaningful, emotionally engaging quote about ${idea.occasion} for parents of young children (8 to 16 words, original, not attributed to anyone).`,
+    `- Footer: "${footer}"`,
     devanagari
-      ? `- Write the headline and the smaller line in natural, correctly spelled ${idea.language} in Devanagari script (font "Noto Sans Devanagari"), keeping the same meaning. The school name and phone stay in English.`
+      ? `- Write the main heading and the quote in natural, correctly spelled ${idea.language} in Devanagari script (font "Noto Sans Devanagari"), keeping the meaning. "ADMISSION OPEN", the year and the footer stay in English.`
       : null,
     "",
     "Reply with the SVG only.",
@@ -178,14 +214,14 @@ function client() {
 class DesignError extends Error {}
 
 // Asks Claude for the poster; returns { svg, usage, model }.
-function buildRequest(idea, premium = false) {
+function buildRequest(idea, premium = false, date = idea.date) {
   const name = model(premium);
   const request = {
     model: name,
     max_tokens: 64000,
     output_config: { effort: effort(premium) },
     system: SYSTEM_PROMPT,
-    messages: [{ role: "user", content: designRequest(idea) }],
+    messages: [{ role: "user", content: designRequest(idea, { date }) }],
   };
   if (hasFallback(name)) {
     request.betas = ["server-side-fallback-2026-07-01"];
@@ -194,8 +230,8 @@ function buildRequest(idea, premium = false) {
   return request;
 }
 
-async function askClaude(idea, { premium = false } = {}) {
-  const request = buildRequest(idea, premium);
+async function askClaude(idea, { premium = false, date } = {}) {
+  const request = buildRequest(idea, premium, date || idea.date);
   const name = request.model;
   const message = await client().beta.messages.stream(request).finalMessage();
   if (message.stop_reason === "refusal") throw new DesignError("Claude declined to design this one. Press Refresh for the next idea.");
@@ -239,15 +275,36 @@ async function render(svg) {
   } catch {
     throw new DesignError("The design could not be drawn. Press Try again.");
   }
-  const logo = await sharp(LOGO_FILE).resize(118, 118, { fit: "contain", background: { r: 255, g: 255, b: 255, alpha: 0 } }).png().toBuffer();
-  const badge = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="152" height="152"><circle cx="76" cy="76" r="74" fill="#ffffff"/></svg>`);
   return sharp(base)
-    .composite([
-      { input: badge, left: 34, top: 34 },
-      { input: logo, left: 51, top: 51 },
-    ])
+    .composite(await logoLayers())
     .jpeg({ quality: 90, mozjpeg: true })
     .toBuffer();
+}
+
+// The logo exactly as it is (only scaled, keeping its proportions), on a
+// white tile with a soft shadow in the upper-right corner. Made once per
+// logo file.
+let logoCache = null;
+async function logoLayers() {
+  const file = fullLogoFile() || MASCOT_FILE;
+  if (logoCache && logoCache.file === file) return logoCache.layers;
+  const { size, right, top, padding } = LOGO_TILE;
+  const inner = size - padding * 2;
+  const logo = await sharp(file).resize(inner, inner, { fit: "inside" }).png().toBuffer();
+  const { width: logoWidth, height: logoHeight } = await sharp(logo).metadata();
+  const shade = 24;
+  const tile = await sharp(Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size + shade * 2}" height="${size + shade * 2}">` +
+      `<defs><filter id="s" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="6" stdDeviation="9" flood-color="#1e1b3a" flood-opacity="0.28"/></filter></defs>` +
+      `<rect x="${shade}" y="${shade}" width="${size}" height="${size}" rx="40" fill="#ffffff" filter="url(#s)"/></svg>`
+  )).png().toBuffer();
+  const tileLeft = WIDTH - right - size;
+  const layers = [
+    { input: tile, left: tileLeft - shade, top: top - shade },
+    { input: logo, left: tileLeft + Math.round((size - logoWidth) / 2), top: top + Math.round((size - logoHeight) / 2) },
+  ];
+  logoCache = { file, layers };
+  return layers;
 }
 
 // ---------------------------------------------------------------------------
@@ -308,7 +365,7 @@ async function start(pool, { date, slot, option, premium = false, userId = null 
   const [rows] = await pool.query("SELECT * FROM marketing_ai_posters WHERE poster_date = ? AND slot = ? AND option_no = ?", [date, slot, option]);
   const row = rows[0];
   running.add(key);
-  design(pool, row, idea, designOverride || askClaude, { premium: Boolean(premium) }).finally(() => running.delete(key));
+  design(pool, row, idea, designOverride || askClaude, { premium: Boolean(premium), date }).finally(() => running.delete(key));
   return row;
 }
 
@@ -482,6 +539,7 @@ module.exports = {
   ideaFor,
   fillSchool,
   designRequest,
+  admissionYear,
   buildRequest,
   cleanSvg,
   render,
