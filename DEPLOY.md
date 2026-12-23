@@ -427,6 +427,14 @@ pm2 restart vellora --update-env
   app designs the next of the day's 10 ideas.
 - **Files.** Posters are kept in `UPLOADS_DIR/marketing/daily` (backed up with
   the other uploads).
+- **Layout.** Instagram square (1080 × 1080): "ADMISSION OPEN" and the
+  admissions year at the top left (next year's from August), the school logo
+  on a white tile in the upper-right corner, then the day's greeting, an
+  original quote and the phone number. The logo is used exactly as supplied:
+  put the full logo (elephant and VELLORA lettering, PNG, at least 600 px)
+  at `assets/poster-logo.png`, or name another file with `POSTER_LOGO_FILE`.
+  Without it the elephant mascot is used and the school name goes in the
+  footer.
 - **Fonts.** After the first poster, open it and check the Hindi/Marathi text
   and the rounded headings look right. If letters show as boxes, install
   fonts: `apt install fonts-noto-core fonts-noto-extra` and restart.
