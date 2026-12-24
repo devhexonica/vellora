@@ -38,6 +38,7 @@ const staffRoot = path.resolve(root, "Vellora-Deployment", "staff");
 const publicFiles = new Set([
   "assets/classroom-activity.jpg",
   "assets/hands-on-play.jpg",
+  "assets/hexonica-logo.svg",
   "assets/program-daycare.jpg",
   "assets/program-junior-kg.jpg",
   "assets/program-nursery.jpg",

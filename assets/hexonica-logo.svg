@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="135 38 634 350" role="img" aria-label="Hexonica Solutions">
+  <defs>
+    <linearGradient id="hx-bar" x1="335" y1="0" x2="569" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ef4250"/>
+      <stop offset=".5" stop-color="#f77f45"/>
+      <stop offset="1" stop-color="#fdb447"/>
+    </linearGradient>
+    <g id="hx-half" fill="#1690e8">
+      <path d="M300 314.8 166.5 280.3V144.8L455 70.2l43.5 11.2V164" fill="none" stroke="#1690e8" stroke-width="43" stroke-linejoin="miter" stroke-miterlimit="8"/>
+      <path d="M385 148 520 135v29l-135 4z"/>
+    </g>
+  </defs>
+  <use href="#hx-half"/>
+  <use href="#hx-half" transform="rotate(180 452 213)"/>
+  <path d="M330 204h244v18H330z" fill="url(#hx-bar)"/>
+  <path d="M287 147l48-12v210l-48-15z" fill="#ef4250"/>
+  <path d="M617 279l-48 12V81l48 15z" fill="#fdb447"/>
+</svg>

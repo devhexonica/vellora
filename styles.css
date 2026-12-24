@@ -252,6 +252,10 @@ h3 { font-size: 26px; font-weight: 700; line-height: 1.15; }
 .footer-inner nav { display: flex; flex-wrap: wrap; gap: 4px 26px; }
 .footer-inner nav a { padding-block: 9px; text-underline-offset: 4px; }
 .footer-small { width: 100%; font-size: 16px; }
+.footer-credit { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: -6px; font-size: 15px; color: #d4d9e6; }
+.footer-credit strong { color: #fff; }
+.footer-credit-logo { flex: none; display: grid; place-items: center; padding: 5px 7px; border-radius: 8px; background: #fff; }
+.footer-credit-logo img { display: block; width: 58px; height: 32px; }
 
 /* Enquiry form */
 .enquiry-dialog { width: min(520px, 100% - 24px); max-height: calc(100dvh - 24px); padding: 0; border: 0; border-top: 14px solid var(--yellow); border-radius: 16px; color: var(--ink); }
