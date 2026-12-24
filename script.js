@@ -1,29 +1,6 @@
 const menuToggle = document.querySelector(".menu-toggle");
 const navigation = document.querySelector(".navigation");
 
-const galleryFilters = document.querySelectorAll("[data-gallery-filter]");
-const galleryCards = document.querySelectorAll("[data-gallery-class]");
-
-galleryFilters.forEach((filter) => {
-  filter.addEventListener("click", () => {
-    const selectedClass = filter.getAttribute("data-gallery-filter");
-
-    if (!selectedClass) {
-      return;
-    }
-
-    galleryFilters.forEach((button) => {
-      const isActive = button === filter;
-      button.classList.toggle("is-active", isActive);
-      button.setAttribute("aria-pressed", String(isActive));
-    });
-
-    galleryCards.forEach((card) => {
-      card.hidden = selectedClass !== "all" && card.getAttribute("data-gallery-class") !== selectedClass;
-    });
-  });
-});
-
 if (menuToggle && navigation) {
   menuToggle.addEventListener("click", () => {
     const isExpanded = menuToggle.getAttribute("aria-expanded") === "true";
@@ -67,6 +44,11 @@ if (enquiryDialog instanceof HTMLDialogElement) {
     event.preventDefault();
 
     if (!enquiryDialog.open) {
+      // A program's own link chooses that program in the form.
+      const programChoice = enquiryDialog.querySelector("#program-choice");
+      const program = enquiryTrigger.getAttribute("data-program");
+      if (program && programChoice instanceof HTMLSelectElement) programChoice.value = program;
+      showFormNote("");
       enquiryDialog.showModal();
       enquiryDialog.querySelector("#parent-name")?.focus();
     }
@@ -129,6 +111,13 @@ const readCampaign = () => {
 }
 
 const enquiryForm = document.querySelector("#enquiry-form");
+const formNote = document.querySelector("#form-note");
+
+const showFormNote = (message, isError = false) => {
+  if (!formNote) return;
+  formNote.textContent = message;
+  formNote.classList.toggle("is-error", isError);
+};
 
 if (enquiryForm instanceof HTMLFormElement) {
   enquiryForm.addEventListener("submit", (event) => {
@@ -157,12 +146,20 @@ if (enquiryForm instanceof HTMLFormElement) {
     // Also save the enquiry for the school office (admissions list). WhatsApp
     // opens first, while the click still allows a new window.
     window.open(whatsappUrl, "_blank", "noopener,noreferrer");
+    showFormNote("Sending your enquiry…");
     fetch("/api/admissions/enquiry", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       keepalive: true,
       body: JSON.stringify({ parentName, childName, phone, program, campaign: readCampaign(), website: String(formData.get("website") || "") }),
-    }).catch(() => {});
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Enquiry not saved: ${response.status}`);
+        showFormNote("Thank you. Our school office has your enquiry and will contact you.");
+      })
+      .catch(() => {
+        showFormNote("We could not save your enquiry. Please send the WhatsApp message, or call 97629 53034.", true);
+      });
   });
 }
 
@@ -174,9 +171,26 @@ const chatForm = document.querySelector("#school-chat-form");
 const chatQuestionInput = document.querySelector("#chat-question");
 
 const schoolAnswers = [
+  // The first match answers, so specific topics come before general ones.
+  {
+    matches: /\b(fee|fees|cost|price|tuition|charges)\b/i,
+    answer: "Please contact the school for current fee details, as fees depend on the program. Call or WhatsApp 97629 53034.",
+  },
+  {
+    matches: /\b(transport|bus|pickup|pick up|drop|van)\b/i,
+    answer: "School transport is available in Handewadi Road, MahadevWadi Road, Kalepadal and Undri. Call or WhatsApp 97629 53034 for transport details.",
+  },
+  {
+    matches: /\b(age|ages|age group|how old|years old|months old)\b/i,
+    answer: "Playgroup is for 2–3 years, Nursery 3–4 years, Junior KG 4–5 years, Senior KG 5–6 years, and Daycare 6 months–12 years. Contact us to discuss the right class for your child.",
+  },
   {
     matches: /\b(daycare|childcare|child care)\b.*\b(hours?|timings?|open|close)\b|\b(hours?|timings?)\b.*\b(daycare|childcare|child care)\b/i,
     answer: "Preschool hours are 9:00 AM to 2:30 PM. Daycare is available from 9:00 AM to 6:00 PM.",
+  },
+  {
+    matches: /\b(admission|admissions|admit|enrol|enroll|apply|application|documents?|2027|seat|vacan)\b/i,
+    answer: "Admissions are open for the 2027–28 academic year. For admission, bring your child’s birth certificate, Aadhaar card and a photo of your child. Please call or WhatsApp us at 97629 53034 to discuss fees and current availability.",
   },
   {
     matches: /\b(hours?|timings?|opening|opens|open|close|closing|availability|available|when.*open|when.*school)\b/i,
@@ -187,24 +201,12 @@ const schoolAnswers = [
     answer: "Our programs are Daycare & childcare (6 months–12 years), Playgroup (2–3 years), Nursery (3–4 years), Junior KG (4–5 years) and Senior KG (5–6 years). There is no separate admission age cutoff; contact us to discuss the right class for your child.",
   },
   {
-    matches: /\b(admission|admissions|admit|enrol|enroll|apply|application|documents?|2027|seat|vacan)\b/i,
-    answer: "Admissions are open for the 2027–28 academic year. For admission, bring your child’s birth certificate, Aadhaar card and a photo of your child. Please call or WhatsApp us at 97629 53034 to discuss fees and current availability.",
-  },
-  {
     matches: /\b(kreedo|learning|curriculum|practical|hands.?on|lab)\b/i,
     answer: "Vellora uses Kreedo-powered, hands-on learning. Children explore concepts through practical activities, play and classroom materials.",
   },
   {
-    matches: /\b(transport|bus|pickup|pick up|drop|van)\b/i,
-    answer: "School transport is available in Handewadi Road, MahadevWadi Road, Kalepadal and Undri. Call or WhatsApp 97629 53034 for transport details.",
-  },
-  {
     matches: /\b(cctv|camera|security|safe|safety|secured)\b/i,
     answer: "Our school is CCTV-secured for added peace of mind. If you have a specific safety question, please call 97629 53034.",
-  },
-  {
-    matches: /\b(fee|fees|cost|price|tuition|charges)\b/i,
-    answer: "Please contact the school for current fee details, as fees depend on the program. Call or WhatsApp 97629 53034.",
   },
   {
     matches: /\b(address|location|where|directions|map|visit|campus)\b/i,
@@ -279,3 +281,94 @@ document.addEventListener("keydown", (event) => {
     closeSchoolChat();
   }
 });
+
+// The "build five" activity: blocks move between the pile and the tray.
+const tryTray = document.querySelector("#try-tray");
+const tryPile = document.querySelector("#try-pile");
+const calmMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+if (tryTray && tryPile) {
+  const card = document.querySelector("#try-card");
+  const message = document.querySelector("#try-message");
+  const reset = document.querySelector("#try-reset");
+  const blocks = [...tryPile.querySelectorAll(".try-block")];
+  const words = [
+    "The tray is empty. That is zero.",
+    "One block. The card says 1.",
+    "Two blocks. One more came along.",
+    "Three blocks. Can you feel it growing?",
+    "Four blocks. Almost there.",
+    "Five! You held it before you read it. That is how we teach.",
+  ];
+
+  const showCount = () => {
+    const count = tryTray.children.length;
+    if (card) {
+      card.textContent = String(count);
+      card.classList.remove("pop");
+      void card.offsetWidth;
+      card.classList.add("pop");
+    }
+    if (message) message.textContent = words[count];
+    if (reset) reset.hidden = count < blocks.length;
+  };
+
+  const moveBlock = (block, target) => {
+    const from = block.getBoundingClientRect();
+    target.append(block);
+    const to = block.getBoundingClientRect();
+    if (!calmMotion) {
+      block.animate(
+        [
+          { transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)` },
+          { transform: "translate(0, -14px)", offset: 0.75 },
+          { transform: "none" },
+        ],
+        { duration: 420, easing: "ease-out" },
+      );
+    }
+  };
+
+  blocks.forEach((block) => {
+    block.addEventListener("click", () => {
+      moveBlock(block, block.parentElement === tryPile ? tryTray : tryPile);
+      block.focus({ preventScroll: true });
+      showCount();
+    });
+  });
+
+  reset?.addEventListener("click", () => {
+    blocks.forEach((block) => moveBlock(block, tryPile));
+    blocks[0].focus({ preventScroll: true });
+    showCount();
+  });
+}
+
+// The visit list: count the ticks.
+const visitTicks = [...document.querySelectorAll(".checklist input")];
+const visitNote = document.querySelector("#checklist-note");
+
+visitTicks.forEach((tick) => {
+  tick.addEventListener("change", () => {
+    const done = visitTicks.filter((item) => item.checked).length;
+    if (!visitNote) return;
+    visitNote.textContent = done === visitTicks.length ? "All done. Now you can decide with confidence." : `${done} of ${visitTicks.length} checked.`;
+  });
+});
+
+// Cards rise into place as they are reached. Without this they are simply there.
+if (calmMotion) {
+  document.querySelectorAll("svg").forEach((drawing) => drawing.pauseAnimations?.());
+} else if ("IntersectionObserver" in window) {
+  const watcher = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      entry.target.classList.add("is-revealed");
+      watcher.unobserve(entry.target);
+    });
+  }, { threshold: 0.12 });
+  document.querySelectorAll(".step, .try, .tile, .tower, .times li, .clipboard, .stops li, .faq-list details").forEach((item) => {
+    item.classList.add("will-reveal");
+    watcher.observe(item);
+  });
+}

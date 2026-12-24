@@ -50,6 +50,7 @@ const publicFiles = new Set([
   "assets/syllabus-senior-kg.pdf",
   "assets/vellora-hero-learning.jpeg",
   "assets/vellora-elephant-logo.png",
+  "assets/vellora-share.jpg",
   // Poster fonts for Marketing Studio.
   "assets/fonts/Fredoka-SemiBold.ttf",
   "assets/fonts/NotoSans-SemiBold.ttf",
@@ -57,7 +58,9 @@ const publicFiles = new Set([
   "assets/fonts/NotoSansDevanagari-SemiBold.ttf",
   "assets/fonts/NotoSansDevanagari-Bold.ttf",
   "index.html",
+  "robots.txt",
   "script.js",
+  "sitemap.xml",
   "styles.css",
 ]);
 const contentTypes = new Map([
@@ -70,6 +73,8 @@ const contentTypes = new Map([
   [".png", "image/png"],
   [".svg", "image/svg+xml"],
   [".ttf", "font/ttf"],
+  [".txt", "text/plain; charset=utf-8"],
+  [".xml", "application/xml; charset=utf-8"],
 ]);
 
 const sendJson = (response, status, value, headers = {}) => {
